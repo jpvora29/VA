@@ -21,6 +21,11 @@ Two layers, each cached on disk and keyed on what it was built from:
 so switching between calendar and R12M, or regenerating the same markets, never reads the
 warehouse again. An uploaded dataset (a :class:`~core.analytics.frames.FrameSource`) is
 already small and in memory; it gets the same relabel in pandas and no slice.
+
+**The carrier's entities live here too.** Setup's Carrier Name picker can untick entities of
+the subject group (:mod:`studio.carrier_entities`). Their rows are left out of the PERIOD
+book, so every premium figure counts only the entities kept, while the group — the deck's
+subject and its peer key — is unchanged. The raw slice is shared and stays whole.
 """
 from __future__ import annotations
 
@@ -40,6 +45,7 @@ from sqlalchemy.pool import NullPool
 from core.analytics.frames import FrameSource, as_frame_source
 from core.registry import get_flow_registry
 from logger import get_logger
+from studio import carrier_entities as E
 from studio import period as P
 
 logger = get_logger(__name__)
@@ -59,7 +65,8 @@ _KEEP = 8
 
 # Part of every book's cache key. Bump it whenever the way a book is BUILT changes: the key
 # otherwise only sees the data, so a fixed bug would keep being served from yesterday's file.
-_BUILD_VERSION = 2
+# 3: the raw slice keeps Carrier_Name (the entity picker narrows on it).
+_BUILD_VERSION = 3
 
 
 # ── what to build ────────────────────────────────────────────────────────────
@@ -74,6 +81,7 @@ class BookSpec:
     choice: P.PeriodChoice = P.PeriodChoice()
     year_pin: Optional[int] = None
     with_survey: bool = False
+    entities: E.EntityScope | None = None  # the subject's unticked entities; None = all count
 
 
 @dataclass
@@ -109,6 +117,7 @@ def book_spec(selection: Dict[str, Any]) -> BookSpec:
         choice=P.period_choice(selection),
         year_pin=P.year_pin(filters.get("year")),
         with_survey=(selection or {}).get("data_basis") == "premium_survey",
+        entities=E.entity_scope(selection),
     )
 
 
@@ -189,8 +198,10 @@ def _governed_book(source: Any, spec: BookSpec) -> WorkingBook:
     """
     sliced = bool(spec.countries or spec.regions)
     # Plain YTD (Setup's default) is a month filter on the warehouse (studio.ytd), so a
-    # carrier-only run does not copy the whole warehouse for it.
-    if not sliced and (spec.choice.is_default or spec.choice.is_plain_ytd):
+    # carrier-only run does not copy the whole warehouse for it. Unticked entities need
+    # a book: their rows can only be left out of a copy.
+    plain = spec.choice.is_default or spec.choice.is_plain_ytd
+    if not sliced and plain and spec.entities is None:
         return WorkingBook(engine=source, _r12m=lambda: _governed_period(
             _raw_slice(source, spec), replace(spec, choice=P.PeriodChoice(P.BASIS_R12M))))
     raw = _raw_slice(source, spec)
@@ -382,45 +393,66 @@ def _governed_period(raw: _RawSlice, spec: BookSpec) -> WorkingBook:
     window = P.window_for(spec.choice, latest=raw.latest, year_pin=spec.year_pin)
     parts = _parts(raw.columns, raw.has_iso_date)
     needs_quarter = _QUARTER not in raw.columns and parts is not None
-    if (window is None or parts is None) and not needs_quarter:
+    entities = _narrowing(raw, spec)
+    if (window is None or parts is None) and not needs_quarter and entities is None:
         _index(raw.path)
         return WorkingBook(engine=_engine(raw.path), window=None, latest=raw.latest)
     usable = window if parts is not None else None
-    key = _key("period", _BUILD_VERSION, raw.path.name, usable.describe() if usable else "")
+    key = _key("period", _BUILD_VERSION, raw.path.name, usable.describe() if usable else "",
+               entities.describe() if entities else "")
     path = raw.path.parent / f"book_{key}.db"
     with _lock(str(path)):
         if not path.exists():
-            _build_period(raw, usable, parts, path)
+            _build_period(raw, usable, parts, path, entities)
         else:
             os.utime(path)
     return WorkingBook(engine=_engine(path), window=usable, latest=raw.latest)
 
 
+def _narrowing(raw: _RawSlice, spec: BookSpec) -> E.EntityScope | None:
+    """The spec's entity scope, when the slice has the column it narrows on."""
+    if spec.entities is None:
+        return None
+    if E.CARRIER_NAME_COLUMN not in raw.columns:
+        logger.warning("studio book: %s asked for, but the book has no %s column — every "
+                       "entity counts", spec.entities.describe(), E.CARRIER_NAME_COLUMN)
+        return None
+    return spec.entities
+
+
 def _build_period(raw: _RawSlice, window: Optional[P.PeriodWindow],
-                  parts: Optional[P.DateParts], path: Path) -> None:
-    """Relabel ``Year`` to the period year, drop rows outside every period, add ``Quarter``."""
+                  parts: Optional[P.DateParts], path: Path,
+                  entities: E.EntityScope | None = None) -> None:
+    """Relabel ``Year`` to the period year, drop rows outside every period, add ``Quarter``,
+    and leave out the subject's unticked entities."""
     started = time.time()
     partial = path.with_suffix(".building")
     partial.unlink(missing_ok=True)
     others = [c for c in raw.columns if c != _YEAR]
     select = [f'"{c}"' for c in others]
-    where = ""
+    conditions: List[str] = []
+    params: List[Any] = []
     if window is not None and window.relabels:
         year = P.period_year_sql(window, parts, _YEAR)
         select.append(f'{year} AS "{_YEAR}"')
-        where = f" WHERE {year} IS NOT NULL AND {year} <= {window.year}"
+        conditions.append(f"{year} IS NOT NULL AND {year} <= {window.year}")
     else:
         select.append(f'"{_YEAR}"')
-        if window is not None:                         # a range longer than a year
-            md_date = f'substr("{_DATE}", 1, 10)' if raw.has_iso_date else None
-            where = (f" WHERE {md_date} BETWEEN '{window.start.isoformat()}' "
-                     f"AND '{window.end.isoformat()}'") if md_date else ""
+        if window is not None and raw.has_iso_date:    # a range longer than a year
+            conditions.append(f"substr(\"{_DATE}\", 1, 10) BETWEEN '{window.start.isoformat()}' "
+                              f"AND '{window.end.isoformat()}'")
+    if entities is not None:
+        condition, values = E.exclusion_sql(entities)
+        conditions.append(condition)
+        params.extend(values)
     if _QUARTER not in raw.columns and parts is not None:
         select.append(f'{P.quarter_sql(parts.month)} AS "{_QUARTER}"')
+    where = f" WHERE {' AND '.join(f'({c})' for c in conditions)}" if conditions else ""
     conn = _connect(partial)
     try:
         conn.execute("ATTACH DATABASE ? AS raw", (_read_only_uri(str(raw.path)),))
-        conn.execute(f'CREATE TABLE "GPR" AS SELECT {", ".join(select)} FROM raw."GPR"{where}')
+        conn.execute(f'CREATE TABLE "GPR" AS SELECT {", ".join(select)} FROM raw."GPR"{where}',
+                     params)
         for table in ("Peers", "Carriers"):
             if conn.execute("SELECT 1 FROM raw.sqlite_master WHERE type='table' AND name=?",
                             (table,)).fetchone():
@@ -431,8 +463,11 @@ def _build_period(raw: _RawSlice, window: Optional[P.PeriodWindow],
         conn.close()
     partial.replace(path)
     _index(path)
-    logger.info("studio book: %s applied in %.1fs (%s)",
-                window.describe() if window else "quarter", time.time() - started, path.name)
+    applied = window.describe() if window else "quarter"
+    if entities is not None:
+        applied += f"; {entities.describe()}"
+    logger.info("studio book: %s applied in %.1fs (%s)", applied, time.time() - started,
+                path.name)
 
 
 _indexed: set = set()
@@ -488,6 +523,7 @@ def _prune(directory: Path, keep: int = _KEEP) -> None:
 
 def _frame_book(source: FrameSource, spec: BookSpec) -> WorkingBook:
     """The dataset with the period applied — no slice, it is already the size of one."""
+    source = _without_unticked(source, spec.entities)
     frame = source.table("GPR")
     latest = _frame_latest(frame)
     window = P.window_for(spec.choice, latest=latest, year_pin=spec.year_pin)
@@ -497,6 +533,20 @@ def _frame_book(source: FrameSource, spec: BookSpec) -> WorkingBook:
     book._r12m = lambda: WorkingBook(engine=_relabelled(source, frame, r12m),
                                      window=r12m, latest=latest)
     return book
+
+
+def _without_unticked(source: FrameSource, entities: E.EntityScope | None) -> FrameSource:
+    """``source`` with the subject's unticked entities' rows left out of GPR."""
+    frame = source.table("GPR")
+    if entities is None or frame is None:
+        return source
+    if not {E.CARRIER_GROUP_COLUMN, E.CARRIER_NAME_COLUMN} <= set(frame.columns):
+        logger.warning("studio book: %s asked for, but the dataset has no %s column — every "
+                       "entity counts", entities.describe(), E.CARRIER_NAME_COLUMN)
+        return source
+    tables = dict(source.tables)
+    tables["GPR"] = frame[E.exclusion_mask(frame, entities).to_numpy(dtype=bool)]
+    return FrameSource(tables=tables, label=f"{source.label}|{entities.describe()}")
 
 
 def _frame_dates(frame) -> Any:

@@ -61,6 +61,29 @@ survey:
         United Kingdom: [UK, U.K., Britain, Great Britain, GB]
         United States: [US, U.S., USA, U.S.A., America]
         United Arab Emirates: [UAE]
+        # ISO codes and common names for the markets in the book. "IT" and "ID"
+        # are left out on purpose: as a bare word they are rarely a country.
+        China: [CN, CHN, PRC, Mainland China]
+        Hong Kong: [HK, HKG, HKSAR, Hongkong]
+        Indonesia: [IDN]
+        Japan: [JP, JPN]
+        "Korea, Republic Of": [KR, KOR, Korea, South Korea, Republic of Korea]
+        Macao: [MO, MAC, Macau]
+        Malaysia: [MY, MYS]
+        Philippines: [PH, PHL]
+        Singapore: [SG, SGP, Sing]
+        Taiwan: [TW, TWN]
+        Thailand: [TH, THA]
+        Vietnam: [VN, VNM, Viet Nam]
+        Canada: [CA, CAN]
+        Germany: [DE, DEU]
+        Hungary: [HU, HUN]
+        Italy: [ITA]
+        Netherlands: [NL, NLD, Holland]
+        Spain: [ES, ESP]
+        Australia: [AU, AUS]
+        New Zealand: [NZ, NZL]
+        India: [IN, IND]
     Carrier: {role: entity, card_cap: 8, confidential: false}
     SurveyPractice: {role: entity, card_cap: 30, resolver: semantic, aliases: [practice, line of business, lob, product]}
     Region: {role: entity, card_cap: 30}
@@ -142,7 +165,13 @@ gpr:
   confidentiality:
     peer_names_allowed: false
   columns:
-    Region: {role: entity, card_cap: 30}
+    Region:
+      role: entity
+      card_cap: 30
+      value_aliases:
+        Asia: [APAC, Asia Pacific, Asia-Pacific, AP]
+        North America: [NA, N. America, NAM]
+        Continental Europe: [Europe, EU, CE, Continental]
     Country:
       role: entity
       card_cap: 30
@@ -150,7 +179,44 @@ gpr:
         United Kingdom: [UK, U.K., Britain, Great Britain, GB]
         United States: [US, U.S., USA, U.S.A., America]
         United Arab Emirates: [UAE]
-    Carrier_Group: {role: entity, card_cap: 8, aliases: [carrier, group, insurer]}
+        # ISO codes and common names for the markets in the book. "IT" and "ID"
+        # are left out on purpose: as a bare word they are rarely a country.
+        China: [CN, CHN, PRC, Mainland China]
+        Hong Kong: [HK, HKG, HKSAR, Hongkong]
+        Indonesia: [IDN]
+        Japan: [JP, JPN]
+        "Korea, Republic Of": [KR, KOR, Korea, South Korea, Republic of Korea]
+        Macao: [MO, MAC, Macau]
+        Malaysia: [MY, MYS]
+        Philippines: [PH, PHL]
+        Singapore: [SG, SGP, Sing]
+        Taiwan: [TW, TWN]
+        Thailand: [TH, THA]
+        Vietnam: [VN, VNM, Viet Nam]
+        Canada: [CA, CAN]
+        Germany: [DE, DEU]
+        Hungary: [HU, HUN]
+        Italy: [ITA]
+        Netherlands: [NL, NLD, Holland]
+        Spain: [ES, ESP]
+        Australia: [AU, AUS]
+        New Zealand: [NZ, NZL]
+        India: [IN, IND]
+    Carrier_Group:
+      role: entity
+      card_cap: 8
+      aliases: [carrier, group, insurer]
+      # Short names fuzzy matching cannot bridge (few shared letters).
+      value_aliases:
+        AIG GROUP: [American International Group, American International]
+        MS&AD INSURANCE GROUP: [MSIG, Mitsui Sumitomo, MS&AD, MSAD]
+        BERKSHIRE HATHAWAY: [BHSI, Berkshire Hathaway Specialty]
+        TOKIO MARINE GROUP: [TMHCC, Tokio Marine HCC]
+    # The legal entities a group writes through. Studio Setup lets the author untick some
+    # of them for a deck's premium (studio/carrier_entities.py); the group stays the
+    # subject and the peer key. Confidential so chat analytics never groups by it — the
+    # chatbot answers at group level (Carrier_Group).
+    Carrier_Name: {role: entity, card_cap: 8, confidential: true}
     Product_Line: {role: entity, card_cap: 30, resolver: semantic, aliases: [product, lob, line of business]}
     Business_Line: {role: entity, card_cap: 30, resolver: semantic}
     Cover_Line: {role: entity, card_cap: 30, resolver: semantic}

@@ -17,6 +17,7 @@ from core.memory.suggestions import generate_starter_questions
 from core.store.conversations import list_conversations
 from studio.authoring.layout import studio_chrome
 
+from ui.components.chat_mode import CHAT, ask_icg_pane_class
 from ui.components.chatbot import chatbot_page
 from ui.components.sidebar import app_sidebar
 from ui.decisions.render import decision_board_view
@@ -54,7 +55,7 @@ def _chat_pane(user_id: int, username: str) -> Any:
                         # visibility so the chat keeps its DOM and stores on switch.
                         html.Div(
                             chatbot_page(username, starters, focus=focus,
-                                         conversations=conversations[:2]),
+                                         conversations=conversations),
                             id="view-chat",
                             className="view-pane",
                         ),
@@ -70,7 +71,8 @@ def _chat_pane(user_id: int, username: str) -> Any:
                 className="main-container",
             ),
         ],
-        className="va-pane-split",
+        id="ask-icg-pane",
+        className=ask_icg_pane_class(CHAT),
     )
 
 

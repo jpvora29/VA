@@ -37,6 +37,15 @@
       "port": 8131
     },
     {
+      "name": "qbr-studio-fresh-seed",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set LOCALAPPDATA=%TEMP%\\va_fresh_seed&& set PORT=8136&& .venv\\Scripts\\python.exe authoring_app.py"
+      ],
+      "port": 8136
+    },
+    {
       "name": "chat-fixture",
       "runtimeExecutable": "cmd",
       "runtimeArgs": [

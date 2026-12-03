@@ -1017,6 +1017,33 @@ body {
     justify-content: center;
 }
 
+/* Ask ICG's Chat | Analyst tabs (va_shell_chat_v6_modes.css) stack as two
+   42px icon tiles; the active one keeps its lifted surface. */
+.va-rails-collapsed .chat-mode-bar {
+    padding: 12px 8px 2px;
+}
+
+.va-rails-collapsed .chat-mode-tabs {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    gap: 4px;
+    padding: 3px;
+}
+
+.va-rails-collapsed .chat-mode-btn {
+    width: 42px;
+    height: 42px;
+    padding: 0;
+}
+
+.va-rails-collapsed .chat-mode-btn .bi {
+    font-size: 18px;
+}
+
+.va-rails-collapsed .chat-mode-label {
+    display: none;
+}
+
 /* The TILE is what grows to the 42px icon footprint when a rail collapses. */
 .va-rails-collapsed .qs-mode-rail .qs-mode-tile,
 .va-rails-collapsed .va-rail-step-tile {

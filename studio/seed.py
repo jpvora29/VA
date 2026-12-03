@@ -66,6 +66,16 @@ PRODUCTS: Dict[str, List] = {
     "Cyber": [("Cyber", "Data Breach", 0.5)],
     "Energy": [("Energy", "Onshore", 0.45)],
 }
+# product_line -> the legal entity (Carrier_Name) a group writes it through. Derived, not
+# drawn, so adding the column left every seeded premium exactly where it was.
+ENTITY_SUFFIX = {
+    "Property": "Insurance Ltd",
+    "Energy": "Insurance Ltd",
+    "Casualty": "General Insurance",
+    "Marine": "General Insurance",
+    "Financial Lines": "Specialty",
+    "Cyber": "Specialty",
+}
 SEGMENTS = ["Risk Management", "Corporate", "Commercial"]
 YEARS = [2023, 2024, 2025]
 
@@ -226,6 +236,7 @@ def build_seed(path: Path = _SEED_PATH) -> Path:
                                     "Region": REGION_OF[country],
                                     "Country": country,
                                     "Carrier_Group": carrier,
+                                    "Carrier_Name": f"{carrier} {ENTITY_SUFFIX[product]}",
                                     "Product_Line": product,
                                     "Business_Line": business,
                                     "Cover_Line": cover,
@@ -255,11 +266,11 @@ def build_seed(path: Path = _SEED_PATH) -> Path:
 def _matches_current_schema(path: Path) -> bool:
     """Whether an existing seed has the schema this module now builds.
 
-    Two migrations so far: Peers gained a ``Country`` column (peer groups are per-market),
+    Three migrations so far: Peers gained a ``Country`` column (peer groups are per-market),
     then a ``Carrier``/``Peers`` naming pair so the SAME table serves the survey flow, and
     the survey book itself arrived as ``Carriers``. An older seed would resolve no peers or
     no survey rows at all, which looks like missing data rather than a stale file — so
-    detect it and rebuild.
+    detect it and rebuild. GPR then gained ``Carrier_Name`` (Setup's entity picker).
     """
     from sqlalchemy import inspect
 
@@ -268,7 +279,12 @@ def _matches_current_schema(path: Path) -> bool:
         engine = create_engine(f"sqlite:///{path}")
         inspector = inspect(engine)
         peer_cols = {c["name"] for c in inspector.get_columns("Peers")}
-        return {"Country", "Carrier"} <= peer_cols and "Carriers" in inspector.get_table_names()
+        gpr_cols = {c["name"] for c in inspector.get_columns("GPR")}
+        return (
+            {"Country", "Carrier"} <= peer_cols
+            and "Carrier_Name" in gpr_cols
+            and "Carriers" in inspector.get_table_names()
+        )
     except Exception:  # noqa: BLE001 — an unreadable seed is simply rebuilt
         return False
     finally:

@@ -163,18 +163,28 @@ THROUGH_KEY = "__periods_through"
 
 @dataclass(frozen=True)
 class PeriodsThrough:
-    """A filter keeping only the periods of a year up to ``last`` (inclusive).
+    """A filter keeping only the periods of a year from ``first`` up to ``last``.
 
     Applied to the PRIOR year of a comparison, so it covers the same span the
-    current year reaches.
+    current year reaches. ``first`` defaults to the year's first period; Chat
+    mode raises it to ask for one quarter ("Q3 2025" is ``first=3, last=3``).
     """
 
     grain: str
     last: int
+    first: int = 1
 
     def __str__(self) -> str:
+        if self.first > 1:
+            start = period_label(self.grain, self.first)
+            end = period_label(self.grain, self.last)
+            return start if self.first == self.last else f"{start}-{end}"
         return span_label(self.grain, self.last)
 
     def sql(self, spec) -> Optional[str]:
         expr = period_in_year_expr(spec, self.grain)
-        return None if expr is None else f"{expr} <= {int(self.last)}"
+        if expr is None:
+            return None
+        if self.first > 1:
+            return f"{expr} BETWEEN {int(self.first)} AND {int(self.last)}"
+        return f"{expr} <= {int(self.last)}"

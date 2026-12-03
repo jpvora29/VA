@@ -518,9 +518,14 @@ def test_the_greeting_does_not_fill_the_screen():
     assert largest <= 28, f"the greeting is still {largest}px"
 
 
+def analyst_screen(hero):
+    """The Analyst welcome screen (Chat mode has its own, mounted beside it)."""
+    return next(n for n in walk(hero) if "welcome-mode-analyst" in (getattr(n, "className", "") or ""))
+
+
 def test_the_starters_are_outcomes_and_they_load_rather_than_send():
     hero = welcome_hero("Jash")
-    outcomes = texts(hero, "starter-chip-outcome")
+    outcomes = texts(analyst_screen(hero), "starter-chip-outcome")
     assert outcomes == ["Carrier performance review", "Explain a premium movement",
                         "Benchmark against peers", "Find growth whitespace",
                         "Broker sentiment pulse", "Meeting prep brief"]

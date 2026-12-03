@@ -364,8 +364,11 @@ def main():
     if not os.environ.get("APP_DB_PATH"):
         raise RuntimeError("Set APP_DB_PATH to a disposable test database")
     from app import app
+    from tests.chat_mode.offline import offline_chat_deps_factory
     from ui import callbacks
-    callbacks.langgraph = FixtureWorkflow()
+    workflow = FixtureWorkflow()
+    callbacks.langgraph = workflow
+    callbacks.chat_deps_factory = offline_chat_deps_factory(workflow.engine)
     app.run(host="127.0.0.1", port=int(os.environ.get("PORT", "8093")), debug=False, threaded=True)
 
 

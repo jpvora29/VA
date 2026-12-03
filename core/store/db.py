@@ -95,6 +95,9 @@ conversations = Table(
     Column("client", String, nullable=True),
     Column("preview", String, nullable=True),
     Column("status", String, nullable=True),
+    # Ask ICG mode the chat was held in ("chat" | "analyst"); the rail lists one
+    # mode at a time. NULL is backfilled from the blob like the summary columns.
+    Column("mode", String, nullable=True),
     Column("created_at", DateTime, server_default=func.now()),
     Column("updated_at", DateTime, server_default=func.now(), onupdate=func.now()),
 )
@@ -218,6 +221,7 @@ _COLUMNS_ADDED = {
         ("client", "TEXT"),
         ("preview", "TEXT"),
         ("status", "TEXT"),
+        ("mode", "TEXT"),
     ),
 }
 

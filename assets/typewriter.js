@@ -19,21 +19,36 @@
 (function () {
     "use strict";
 
-    var IDLE_PLACEHOLDER = "Ask about premium, Share of Wallet, brokers or rates";
-    var FOLLOWUP_PLACEHOLDER = "Ask a follow-up about this analysis…";
+    // Ask ICG has two modes (the Chat | Analyst switch); each prompts differently.
+    var PLACEHOLDERS = {
+        analyst: {
+            idle: "Ask about premium, Share of Wallet, brokers or rates",
+            followup: "Ask a follow-up about this analysis…"
+        },
+        chat: {
+            idle: "Ask a question, e.g. premium for Chubb in Singapore this year",
+            followup: "Ask a follow-up, e.g. what about Hong Kong?"
+        }
+    };
 
     function conversationStarted() {
         return !!document.querySelector(".user-message");
+    }
+
+    function activeMode() {
+        var active = document.querySelector(".chat-mode-btn.is-active");
+        return active && active.id === "chat-mode-analyst" ? "analyst" : "chat";
     }
 
     function apply(input) {
         if (!input) {
             return;
         }
-        input.setAttribute(
-            "placeholder",
-            conversationStarted() ? FOLLOWUP_PLACEHOLDER : IDLE_PLACEHOLDER
-        );
+        var texts = PLACEHOLDERS[activeMode()];
+        var wanted = conversationStarted() ? texts.followup : texts.idle;
+        if (input.getAttribute("placeholder") !== wanted) {
+            input.setAttribute("placeholder", wanted);
+        }
     }
 
     function scan() {

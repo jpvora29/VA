@@ -41,20 +41,28 @@ def _summary_values(chat_history: dict[str, Any]) -> dict[str, str]:
         "client": summary.client,
         "preview": summary.preview,
         "status": summary.status,
+        "mode": chat_mode_of(chat_history),
     }
+
+
+def chat_mode_of(chat_history: dict[str, Any]) -> str:
+    """The Ask ICG mode a chat was held in; chats saved before modes are Analyst."""
+    return chat_history.get("mode") or "analyst"
 
 
 def backfill_summaries(user_id: int | str) -> int:
     """Summarise a user's chats saved before the sidebar columns existed.
 
-    Only rows whose ``status`` is NULL are read, and each is written once, so
+    Only rows whose ``status`` or ``mode`` is NULL are read, and each is written once, so
     after the first listing this is one empty query. Returns the rows filled.
     """
     try:
         uid = int(user_id)
     except (TypeError, ValueError):
         return 0
-    unsummarised = (conversations.c.user_id == uid) & conversations.c.status.is_(None)
+    unsummarised = (conversations.c.user_id == uid) & (
+        conversations.c.status.is_(None) | conversations.c.mode.is_(None)
+    )
     with app_engine.begin() as conn:
         rows = conn.execute(
             select(conversations.c.id, conversations.c.data).where(unsummarised)
@@ -77,7 +85,7 @@ def backfill_summaries(user_id: int | str) -> int:
 def list_conversations(user_id: int | str) -> list[dict[str, Any]]:
     """Conversations for a user, newest-updated first.
 
-    ``[{id, title, updated_at, pinned, client, preview, status}]``;
+    ``[{id, title, updated_at, pinned, client, preview, status, mode}]``;
     ``updated_at`` is SQLite's ``CURRENT_TIMESTAMP``, i.e. UTC with no offset.
     """
     try:
@@ -95,6 +103,7 @@ def list_conversations(user_id: int | str) -> list[dict[str, Any]]:
                 conversations.c.client,
                 conversations.c.preview,
                 conversations.c.status,
+                conversations.c.mode,
             )
             .where(conversations.c.user_id == uid)
             .order_by(conversations.c.updated_at.desc())
@@ -108,6 +117,7 @@ def list_conversations(user_id: int | str) -> list[dict[str, Any]]:
             "client": r.client or "",
             "preview": r.preview or "",
             "status": r.status or "",
+            "mode": r.mode or "analyst",
         }
         for r in rows
     ]

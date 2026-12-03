@@ -1,0 +1,260 @@
+/* Ask ICG modes: the Chat | Analyst rail tabs, the per-mode welcome screens and
+ * Chat mode's plain answer card.
+ *
+ * A post-shell refinement layer (listed in tests/test_app_shell.py
+ * POST_SHELL_SHEETS). Tokens only: every colour, radius and shadow is a --va-*.
+ */
+
+/* ── The mode tabs: first thing in the Ask ICG rail ───────────────────────────
+   A product switcher, not a filter: two equal tabs across the rail, the active
+   one lifted onto a white surface. Each tab owns its chats and its welcome
+   screen. Collapsed (the app's default), they stack as 42px icon tiles; that
+   rule is rail chrome, so it lives in va_shell.css. */
+
+.chat-mode-bar {
+  flex: 0 0 auto;
+  padding: 2px 8px 10px;
+}
+
+.chat-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--va-border-soft);
+  border-radius: 12px;
+  background: var(--va-surface-1);
+}
+
+.chat-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--va-ink-600);
+  font: 600 13px/1.2 var(--va-font);
+  cursor: pointer;
+  transition: background var(--va-transition-fast), color var(--va-transition-fast),
+    box-shadow var(--va-transition-fast);
+}
+
+.chat-mode-btn .bi {
+  font-size: 14px;
+}
+
+.chat-mode-btn:hover {
+  color: var(--va-ink-900);
+}
+
+.chat-mode-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--va-focus-ring);
+}
+
+.chat-mode-btn.is-active {
+  background: var(--va-surface-0);
+  color: var(--va-navy);
+  box-shadow: var(--va-shadow-sm);
+}
+
+.chat-mode-btn.is-active .bi {
+  color: var(--va-blue);
+}
+
+/* ── One welcome screen per mode ─────────────────────────────────────────────
+   Both are mounted (ui/components/chatbot.py welcome_hero); the pane's mode
+   class shows one, so a tab click swaps the starters with no round trip. */
+
+.welcome-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.ask-icg-pane.is-mode-chat .welcome-mode-analyst,
+.ask-icg-pane.is-mode-analyst .welcome-mode-chat {
+  display: none;
+}
+
+/* ── The plain answer card ────────────────────────────────────────────────── */
+
+.chat-plain {
+  max-width: 72ch;
+  padding: 2px 0 4px;
+}
+
+.chat-plain-text p {
+  margin: 0 0 6px;
+  color: var(--va-ink-900);
+  font: 400 15px/1.55 var(--va-font);
+}
+
+.chat-kpi {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+  margin: 2px 0 10px;
+  padding: 14px 18px;
+  border: 1px solid var(--va-border-soft);
+  border-radius: var(--va-radius-lg);
+  background: var(--va-surface-0);
+  box-shadow: var(--va-shadow-sm);
+}
+
+.chat-kpi-label {
+  color: var(--va-ink-500);
+  font: 500 12px/1.3 var(--va-font);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.chat-kpi-value {
+  color: var(--va-ink-900);
+  font: 650 30px/1.15 var(--va-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-kpi-delta {
+  font: 600 13px/1.3 var(--va-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-kpi-delta.is-up {
+  color: var(--va-good);
+}
+
+.chat-kpi-delta.is-down {
+  color: var(--va-danger);
+}
+
+.chat-kpi-delta.is-flat {
+  color: var(--va-ink-500);
+}
+
+.chat-plain-table .dash-table-container {
+  margin: 6px 0 10px;
+  border: 1px solid var(--va-border-soft);
+  border-radius: var(--va-radius-md);
+  overflow: hidden;
+}
+
+.chat-plain-table .dash-spreadsheet-container th,
+.chat-plain-table .dash-spreadsheet-container td {
+  font-family: var(--va-font) !important;
+}
+
+.chat-plain-table .dash-spreadsheet-container th {
+  background: var(--va-surface-1) !important;
+  color: var(--va-ink-700);
+  font-size: 12.5px;
+}
+
+.chat-plain-table .dash-spreadsheet-container td {
+  color: var(--va-ink-900);
+  font-size: 13.5px;
+}
+
+/* ── Filters + timeframe, on every answer ─────────────────────────────────── */
+
+.chat-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-left: 3px solid var(--va-blue-soft);
+  border-radius: var(--va-radius-sm);
+  background: var(--va-surface-1);
+}
+
+.chat-scope-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chat-scope-key {
+  flex: 0 0 76px;
+  color: var(--va-ink-500);
+  font: 600 11.5px/1.4 var(--va-font);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.chat-scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chat-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 2px 9px;
+  border: 1px solid var(--va-border-soft);
+  border-radius: var(--va-radius-pill);
+  background: var(--va-surface-0);
+  font: 400 12.5px/1.45 var(--va-font);
+}
+
+.chat-chip-label {
+  color: var(--va-ink-500);
+}
+
+.chat-chip-value {
+  color: var(--va-ink-900);
+  font-weight: 600;
+}
+
+.chat-chip-tag {
+  margin-left: 6px;
+  color: var(--va-ink-400);
+  font-size: 11px;
+  font-style: italic;
+}
+
+.chat-chip-default .chat-chip-value {
+  color: var(--va-ink-600);
+  font-weight: 500;
+}
+
+.chat-scope-time,
+.chat-scope-measure {
+  color: var(--va-ink-900);
+  font: 600 13px/1.4 var(--va-font);
+}
+
+.chat-scope-note {
+  padding-left: 86px;
+  color: var(--va-ink-600);
+  font: 400 12.5px/1.45 var(--va-font);
+}
+
+.chat-plain-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+  color: var(--va-ink-400);
+}
+
+.chat-plain-copy {
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .chat-mode-hint {
+    display: none;
+  }
+
+  .chat-scope-note {
+    padding-left: 0;
+  }
+}

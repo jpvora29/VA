@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from core.store.db import app_engine, profile
@@ -39,6 +39,19 @@ def set_fact(user_id: Any, key: str, value: str) -> None:
             conn.execute(stmt)
     except Exception:  # pragma: no cover - profile writes are best-effort
         logger.exception("semantic.set_fact failed")
+
+
+def delete_facts(user_id: Any, *, prefix: str) -> None:
+    """Remove every profile fact whose key starts with ``prefix`` (e.g. ``chat.pref.``)."""
+    uid = _coerce_uid(user_id)
+    if uid is None or not prefix:
+        return
+    stmt = delete(profile).where(profile.c.user_id == uid, profile.c.key.startswith(prefix))
+    try:
+        with app_engine.begin() as conn:
+            conn.execute(stmt)
+    except Exception:  # pragma: no cover - profile writes are best-effort
+        logger.exception("semantic.delete_facts failed")
 
 
 def get_profile(user_id: Any) -> dict[str, str]:

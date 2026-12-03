@@ -150,6 +150,10 @@ from ui.helper import (
 from document_builder.models import ReportConfig
 from ui.jobs import Job, start_job, get_job, cancel_job, discard_job
 from ui.chat_turn import TurnRequest, finalize_turn, provisional_transcript
+from ui.chat_mode_turn import commit_chat_mode_turn, resume_answer_of, run_chat_mode_turn
+from ui.components.chat_mode import conversations_in_mode, plain_answer
+from ui import chat_mode_callbacks  # noqa: F401  (registers the Chat | Analyst switch)
+from core.chat_mode.deps import make_chat_deps
 from ui import chat_navigation  # noqa: F401  (registers scoped event reducers)
 from ui import context_indicator  # noqa: F401  (registers the composer's context ring)
 from ui import analysis  # noqa: F401  (registers the evidence panel)
@@ -162,6 +166,8 @@ logger = get_logger(__name__)
 # ── STATE OBJECT INITIALIZATION ──────────────────────────────────────────────────────────────────────
 
 langgraph = LangGraph()
+#: Builds Chat mode's dependencies per turn; the browser fixture swaps it out.
+chat_deps_factory = make_chat_deps
 pitch_workflow = PitchBuilderWorkflow()
 
 
@@ -1538,30 +1544,39 @@ def handle_logout(n_clicks: int) -> tuple[Any, Any, Any]:
     Output("conversation-list", "children"),
     Input("chat-store", "data"),
     Input("active-conversation", "data"),
+    Input("chat-mode", "data"),
     State("user-store", "data"),
     prevent_initial_call=True,
 )
 def refresh_sidebar(
-    chat_history: dict[str, Any], active_id: str | None, user_store: dict[str, Any]
+    chat_history: dict[str, Any],
+    active_id: str | None,
+    mode: str | None,
+    user_store: dict[str, Any],
 ) -> Any:
-    """Re-render the conversation list after a turn commits / open / delete.
+    """Re-render the conversation list after a turn commits / open / delete / tab.
 
-    Fires on every store change, so it compares first: an unchanged list and
-    highlight is `no_update`, which spares the browser a sidebar re-render on
-    every poll-driven store update.
+    Lists only the chats held in the active Chat | Analyst tab. Fires on every
+    store change, so it compares first: an unchanged list and highlight is
+    `no_update`, which spares the browser a sidebar re-render on every
+    poll-driven store update.
     """
     user_id, _ = _current_user(user_store)
     if user_id is None:
         return no_update
-    conversations = list_conversations(user_id)
-    signature = (active_id, tuple((c["id"], c["title"], c["pinned"]) for c in conversations))
+    conversations = conversations_in_mode(list_conversations(user_id), mode)
+    signature = (
+        mode,
+        active_id,
+        tuple((c["id"], c["title"], c["pinned"]) for c in conversations),
+    )
     if _SIDEBAR_SIGNATURE.get(user_id) == signature and ctx.triggered_id == "chat-store":
         return no_update
     _SIDEBAR_SIGNATURE[user_id] = signature
     return conversation_list_children(conversations, active_id)
 
 
-#: The last sidebar each user was sent: (active id, (id, title, pinned) rows).
+#: The last sidebar each user was sent: (mode, active id, (id, title, pinned) rows).
 _SIDEBAR_SIGNATURE: dict = {}
 
 
@@ -1620,12 +1635,14 @@ def open_conversation(cursor: dict | None, user_store: dict | None) -> Any:
     Input({"type": "conv-del", "id": ALL}, "n_clicks"),
     State("user-store", "data"),
     State("active-conversation", "data"),
+    State("chat-mode", "data"),
     prevent_initial_call=True,
 )
 def delete_conversation_cb(
     n_clicks_list: list[int | None],
     user_store: dict[str, Any],
     active_id: str | None,
+    mode: str | None,
 ) -> tuple[Any, Any, Any, Any]:
     """Delete a chat; if it was the open one, fall back to a fresh hero."""
     triggered = ctx.triggered_id
@@ -1638,7 +1655,9 @@ def delete_conversation_cb(
         return no_update, no_update, no_update, no_update
 
     discard_job(conv_id, partial(delete_conversation, user_id, conv_id))
-    items = conversation_list_children(list_conversations(user_id), active_id)
+    items = conversation_list_children(
+        conversations_in_mode(list_conversations(user_id), mode), active_id
+    )
 
     if conv_id == active_id:
         return items, {}, None, no_update
@@ -1650,12 +1669,14 @@ def delete_conversation_cb(
     Input({"type": "conv-pin", "id": ALL}, "n_clicks"),
     State("user-store", "data"),
     State("active-conversation", "data"),
+    State("chat-mode", "data"),
     prevent_initial_call=True,
 )
 def toggle_pin_cb(
     n_clicks_list: list[int | None],
     user_store: dict[str, Any],
     active_id: str | None,
+    mode: str | None,
 ) -> Any:
     """Pin or unpin a chat from its row menu, then redraw the grouped list."""
     triggered = ctx.triggered_id
@@ -1666,7 +1687,9 @@ def toggle_pin_cb(
     conv_id = triggered.get("id")
     if user_id is None or not conv_id or not toggle_conversation_pin(user_id, conv_id):
         return no_update
-    return conversation_list_children(list_conversations(user_id), active_id)
+    return conversation_list_children(
+        conversations_in_mode(list_conversations(user_id), mode), active_id
+    )
 
 
 # Rail collapse used to live here, chat-only and clientside. It is app-wide now —
@@ -2065,8 +2088,19 @@ def _prepare_turn(request: TurnRequest, job: Job) -> None:
         save_conversation(request.user_id, request.thread_id, pending)
 
 
-def _finish_job(request: TurnRequest, job: Job) -> None:
-    finalize_turn(request, job, commit=_commit_turn, persist=save_conversation)
+def _launch_chat_mode_job(thread_id: str, chat_history: dict, user_id: int | str | None,
+                          *, resume_answer: str | None = None) -> Job:
+    """Start a Chat mode turn: the same job, save and meter plumbing as Analyst."""
+    request = TurnRequest(thread_id, user_id, deepcopy(chat_history), None)
+    worker = partial(run_chat_mode_turn, request, deps_factory=chat_deps_factory,
+                     resume_answer=resume_answer)
+    return start_job(thread_id, worker, user_id=user_id,
+                     prepare=partial(_prepare_turn, request),
+                     finalize=partial(_finish_job, request, commit=commit_chat_mode_turn))
+
+
+def _finish_job(request: TurnRequest, job: Job, *, commit=None) -> None:
+    finalize_turn(request, job, commit=commit or _commit_turn, persist=save_conversation)
     _save_turn_trace(request, job)
     _record_turn_usage(request, job)
     if request.user_id is None or job.error or job.cancelled or job.interrupt is not None:
@@ -2159,6 +2193,10 @@ def launch_new_job(
         msg for msg in chat_history["messages"] if msg["type"] == "HumanMessage"
     ][-1]["content"]
 
+    if chat_history.get("mode") == "chat":
+        _launch_chat_mode_job(thread_id, chat_history, user_id)
+        return False, False, "Starting…"
+
     custom_peers = chat_history.get("custom_peers") or None
     from core.state.turn import fresh_turn_outputs
     state_obj = AgentState(
@@ -2199,6 +2237,9 @@ def launch_resume_job(
         return False, no_update, no_update
 
     user_id, _ = _current_user(user_store)
+    if chat_history.get("mode") == "chat":
+        _launch_chat_mode_job(thread_id, chat_history, user_id, resume_answer=resume_answer_of(answer))
+        return False, False, "Resuming…"
     _launch_job(thread_id, Command(resume=answer), chat_history, user_id)
     return False, False, "Resuming…"
 
@@ -2453,6 +2494,9 @@ def render_chat(
 
             elif msg["type"] == "AIMessage":
                 content = msg.get("content") or ""
+                if msg.get("mode") == "chat":
+                    chat_items.append(plain_answer(msg))
+                    continue
 
                 # Whether to wrap this answer in the consulting-card chrome.
                 # The turn's answer shape decides it: a lookup is a plain bubble,
@@ -2539,7 +2583,7 @@ def _welcome_for(user: dict[str, Any] | None) -> Any:
         username,
         generate_starter_questions(user_id),
         focus=user_focus(user_id),
-        conversations=list_conversations(user_id)[:2],
+        conversations=list_conversations(user_id),
     )
 
 
@@ -2555,10 +2599,15 @@ def _welcome_for(user: dict[str, Any] | None) -> Any:
     State("user-input", "value"),
     State("chat-store", "data"),
     State("chat-cursor", "data"),
+    State("chat-mode", "data"),
     prevent_initial_call=True,
 )
 def update_chat(
-    n_clicks: int, user_input: str, chat_history: dict[str, Any], cursor: dict | None = None
+    n_clicks: int,
+    user_input: str,
+    chat_history: dict[str, Any],
+    cursor: dict | None = None,
+    mode: str | None = None,
 ) -> tuple[dict[str, Any], Optional[bool], Optional[bool], Optional[str]]:
 
     chat_history = chat_history or {}
@@ -2580,6 +2629,9 @@ def update_chat(
     # `core.answers.commands`), so nothing else has to carry the intent.
     question, _shape = slash_commands.expand(user_input)
 
+    # A conversation keeps the mode it started in (Chat or Analyst).
+    if not chat_history.get("messages"):
+        chat_history["mode"] = mode or "chat"
     chat_history.setdefault("messages", []).append(
         {
             "type": "HumanMessage",

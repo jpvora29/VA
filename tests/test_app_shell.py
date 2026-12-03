@@ -169,6 +169,7 @@ POST_SHELL_SHEETS = {
     "va_shell_chat_v3.css",
     "va_shell_chat_v4.css",
     "va_shell_chat_v5_landing.css",
+    "va_shell_chat_v6_modes.css",
 }
 
 

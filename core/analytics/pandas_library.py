@@ -129,7 +129,9 @@ def _apply_filters(spec, frame: pd.DataFrame, filters: Dict[str, Any]) -> pd.Dat
             positions = _position_series(frame, spec, value.grain)
             if positions is None:
                 continue
-            step = (positions <= int(value.last)).fillna(False).astype(bool)
+            first = int(getattr(value, "first", 1) or 1)
+            within = (positions >= first) & (positions <= int(value.last))
+            step = within.fillna(False).astype(bool)
             mask = step if mask is None else (mask & step)
             continue
         col = safe_column(spec, column)

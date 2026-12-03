@@ -23,6 +23,7 @@ from ui.components.chat_history import (
     row_meta,
     status_tone,
 )
+from ui.components.chat_mode import CHAT, conversations_in_mode, mode_tabs
 from ui.shell.rail import rail_frame, rail_section
 
 
@@ -367,8 +368,15 @@ def _help_footer() -> html.Div:
     )
 
 
-def app_sidebar(conversations: list[dict[str, Any]] | None, username: str) -> html.Aside:
+def app_sidebar(
+    conversations: list[dict[str, Any]] | None,
+    username: str,
+    mode: str = CHAT,
+) -> html.Aside:
     """The Chatbot's left rail, in the shared ``va-rail`` frame.
+
+    The Chat | Analyst tabs sit first, like a product switcher: the list below
+    shows only the chats held in the active mode.
 
     Same frame as Studio's mode rail, and the same collapse toggle — the width is one
     app-wide state (``ui.shell.rail``), so this builder does not need to know it. The
@@ -377,6 +385,7 @@ def app_sidebar(conversations: list[dict[str, Any]] | None, username: str) -> ht
     return rail_frame(
         "Ask ICG",
         [
+            mode_tabs(mode),
             html.Div(
                 dbc.Button(
                     [html.I(className="bi bi-pencil-square"), html.Span("New chat")],
@@ -410,7 +419,7 @@ def app_sidebar(conversations: list[dict[str, Any]] | None, username: str) -> ht
                 ],
             ),
             html.Div(
-                conversation_list_children(conversations, None),
+                conversation_list_children(conversations_in_mode(conversations, mode), None),
                 id="conversation-list",
                 className="conversation-list",
             ),

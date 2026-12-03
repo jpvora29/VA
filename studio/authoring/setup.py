@@ -21,6 +21,7 @@ from dash import ALL, MATCH, Input, Output, State, no_update
 from dash.exceptions import PreventUpdate
 
 from logger import get_logger
+from studio import carrier_entities as E
 from studio.compute import FILTER_COLUMN
 from studio.data import cascade_options, peer_members
 from studio.page import authoring as A
@@ -174,6 +175,32 @@ def cascade_filter_options(selected: dict, record) -> dict:
     from studio.authoring.generate import quarter_choices
 
     return {**options, "quarter": quarter_choices(record, selected)}
+
+
+def carrier_name_options(selected: dict, record) -> list:
+    """`[{label, value}]` — the entities the chosen carrier group writes through, in scope.
+
+    Narrowed by the same filters as every other list (the quarter aside, as there), so a
+    run over Singapore offers the entities that write in Singapore. Not part of the filter
+    cube: one carrier's names are a single indexed lookup, and adding the column to the cube
+    would multiply its combinations for every other list.
+    """
+    if not (selected or {}).get("carrier"):
+        return []
+    where = {FILTER_COLUMN[c]: v for c, v in selected.items() if c in FILTER_COLUMN}
+    return _cascade(record, (E.CARRIER_NAME_COLUMN,), where).get(E.CARRIER_NAME_COLUMN, [])
+
+
+def carrier_name_memory(carrier, offered, chosen, memory) -> dict:
+    """The exclusions as the picker shows them now — what a Generate should carry.
+
+    Read off the picker itself rather than only the stored memory, so a click on Generate
+    straight after unticking a name cannot race the callback that stores it.
+    """
+    names = [o.get("value") for o in (offered or [])]
+    if not names:
+        return dict(memory or {})
+    return E.edited_memory(carrier, names, chosen, memory)
 
 
 # ── the peer group, market by market ─────────────────────────────────────────
@@ -638,22 +665,26 @@ def _hashable(value):
     return tuple(value) if isinstance(value, list) else value
 
 
-def scope_preview_body(selected: dict, record, period: Optional[dict] = None):
+def scope_preview_body(selected: dict, record, period: Optional[dict] = None, *,
+                       excluded: tuple[str, ...] = ()):
     """The live headline tiles for the current filters (empty until a carrier is picked).
 
     ``period`` is the selection's period keys (:func:`period_selection`). On the calendar
     basis the tiles come from the filter rollup as they always did; on R12M or a date range
     they come from the run's working book when its slice is on disk — and a slice is started
     in the background when it is not, so the NEXT look (and the deck) finds it ready.
+
+    ``excluded`` is the carrier's unticked entities (Carrier name). The rollup knows only
+    groups, so with any unticked the tiles come from the working book, as the deck will.
     """
     if not (selected or {}).get("carrier"):
         return A.scope_preview_empty()
     key = tuple(sorted((c, _hashable(v)) for c, v in selected.items()))
     period_key = tuple(sorted((period or {}).items()))
     try:
-        if period_key:
+        if period_key or excluded:
             items = _period_scope_figures(key, record.dataset_id if record else None,
-                                          period_key)
+                                          period_key, tuple(excluded))
         else:
             items = _scope_figures(key, record.dataset_id if record else None)
     except Exception as exc:  # noqa: BLE001 — preview is best-effort, never blocks Setup
@@ -692,11 +723,12 @@ def _scope_figures(key: tuple, dataset_id):
     )
 
 
-def _period_scope_figures(key: tuple, dataset_id, period_key: tuple):
+def _period_scope_figures(key: tuple, dataset_id, period_key: tuple, excluded: tuple = ()):
     """The preview tiles on an R12M / date-range basis — from the working book when ready.
 
     Not ``lru_cache``d like the calendar path: whether the slice is ready changes while the
     author works, and a cached "not ready yet" would pin the calendar figures on screen.
+    Unticked entities (``excluded``) are left out of the book exactly as Generate leaves them.
     """
     from studio import period as P
     from studio.book import book_spec, open_book, prefetch
@@ -706,7 +738,7 @@ def _period_scope_figures(key: tuple, dataset_id, period_key: tuple):
     from studio.scope import scope_figures
 
     filters = {c: (list(v) if isinstance(v, tuple) else v) for c, v in key}
-    selection = {"filters": filters, **dict(period_key)}
+    selection = {"filters": filters, **dict(period_key), E.SELECTION_KEY: list(excluded)}
     spec = book_spec(selection)
     source = dataset_source(dataset_id) if dataset_id else engine
     if not prefetch(source, spec, wait=8.0):
@@ -724,9 +756,11 @@ def _period_scope_figures(key: tuple, dataset_id, period_key: tuple):
     resolved = P.pin_period_year(resolved, book.window)
     figures = scope_figures(resolved, flow="gpr", engine=book.engine, rollup=False)
     label = book.window.label() if book.window else period_label(filters)
+    subject = str(resolved.get(_CARRIER_COL))
+    if excluded:
+        subject += f" · {len(excluded)} {'entity' if len(excluded) == 1 else 'entities'} left out"
     return (
-        {"label": "Total GWP", "value": money(figures.total),
-         "sub": str(resolved.get(_CARRIER_COL))},
+        {"label": "Total GWP", "value": money(figures.total), "sub": subject},
         {"label": "Market rank", "value": figures.rank_rendered},
         _scope_figures(key, dataset_id)[2],
         {"label": "Period", "value": label},
@@ -953,12 +987,16 @@ def register_setup(app):
         State("studio-period-basis", "value"),
         State("studio-period-dates", "data"),
         State("studio-deliverable", "value"),
+        State("studio-carrier-names", "value"),
+        State("studio-carrier-names", "options"),
+        State("qs-carrier-names", "data"),
         prevent_initial_call=True,
     )
     def start_generate(n, fvals, fids, cut_vals, cut_ids, peer_mode, peer_vals, peer_ids,
                        market_mode_vals, market_mode_ids, audience, style, slide_store, data_basis,
                        survey_carrier, survey_peer_vals, survey_peer_ids, dataset_store,
-                       running_job, period_basis=None, period_dates=None, report=None):
+                       running_job, period_basis=None, period_dates=None, report=None,
+                       carrier_names=None, carrier_name_opts=None, carrier_memory=None):
         """Read the form, refuse what we must, and start the build in its own thread.
 
         Returns in milliseconds either way: what comes back is the job to follow, not the
@@ -989,6 +1027,11 @@ def register_setup(app):
         short = short_markets(by_country, countries=custom) if custom else []
         if short:
             return (*_REFUSED[:-1], _short_peer_warning(short))
+        # Carrier name narrows the subject's premium only; the group stays the subject.
+        if E.nothing_chosen(carrier_name_opts, carrier_names):
+            return (*_REFUSED[:-1], E.NO_ENTITY_MESSAGE)
+        entity_memory = carrier_name_memory(filters.get("carrier"), carrier_name_opts,
+                                            carrier_names, carrier_memory)
         peers = overall_peers(by_country, filters, picker_markets(peer_ids),
                               dataset_in_use(dataset_store)) or None
         survey_by_country = peers_by_country(survey_peer_ids, survey_peer_vals)
@@ -1015,6 +1058,11 @@ def register_setup(app):
             # (``studio.exec_summary``). The rest of the selection serves either.
             "report": DV.REPORT_EXEC_SUMMARY if exec_summary else DV.REPORT_QBR,
             "filters": filters,
+            # The carrier group's entities the author unticked in Carrier name. Their rows
+            # leave the working book (studio.book), so the premium counts only the entities
+            # kept, while ``filters["carrier"]`` — the deck's name and its peer key — stays
+            # the group. ``None`` when every entity counts.
+            E.SELECTION_KEY: E.selection_exclusions(filters.get("carrier"), entity_memory),
             # The breakdown control was removed from Setup; the deck keeps the deterministic
             # default breakdowns so the on-screen DeckSpec still has its sections.
             "breakdowns": BREAKDOWNS,
@@ -1190,6 +1238,39 @@ def register_setup(app):
         return ([fresh.get(i["col"], no_update) for i in ids],
                 picker, peer_style, peer_msg, signature)
 
+    # Carrier name: its own callback, so the entity lookup never holds up the cascade.
+    @app.callback(
+        Output("studio-carrier-names", "options"),
+        Output("studio-carrier-names", "value"),
+        Output("studio-carrier-names", "disabled"),
+        Output("studio-carrier-names", "placeholder"),
+        Output("qs-carrier-names", "data"),
+        Input({"type": "studio-filter", "col": ALL}, "value"),
+        Input("studio-carrier-names", "value"),
+        State({"type": "studio-filter", "col": ALL}, "id"),
+        State("studio-carrier-names", "options"),
+        State("qs-carrier-names", "data"),
+        State("qs-dataset", "data"),
+    )
+    def refresh_carrier_names(values, chosen, ids, offered, memory, dataset_store):
+        """Offer the chosen group's entities, every one ticked bar those unticked before.
+
+        A tick or untick in the picker only updates the memory; any filter change (and the
+        form mounting) re-derives the list from the data.
+        """
+        from studio.dataset.source import dataset_in_use
+
+        selected = {i["col"]: v for i, v in zip(ids or [], values or []) if v not in BLANK}
+        carrier = selected.get("carrier")
+        if changed_ids() == {"studio-carrier-names"} and offered:
+            return (no_update,) * 4 + (
+                carrier_name_memory(carrier, offered, chosen, memory),
+            )
+        state = E.picker_state(
+            carrier, carrier_name_options(selected, dataset_in_use(dataset_store)), memory
+        )
+        return state.options, state.value, state.disabled, state.placeholder, state.memory
+
     @app.callback(
         Output("studio-period-note", "children"),
         Output("qs6-period-meta", "data"),
@@ -1346,18 +1427,23 @@ def register_setup(app):
         Input({"type": "studio-filter", "col": ALL}, "value"),
         Input("studio-period-basis", "value"),
         Input("studio-period-dates", "data"),
+        Input("qs-carrier-names", "data"),
         State({"type": "studio-filter", "col": ALL}, "id"),
         State("qs-dataset", "data"),
         running=_busy(A.BUSY_PREVIEW),
     )
-    def scope_preview(values, basis, dates, ids, dataset_store):
+    def scope_preview(values, basis, dates, carrier_memory, ids, dataset_store):
         """The live headline figures — the one panel that genuinely queries on each change."""
         from studio.dataset.source import dataset_in_use
 
         selected = {i["col"]: v for i, v in zip(ids or [], values or []) if v not in BLANK}
         ticket = supersede.begin(selected)
-        body = scope_preview_body(selected, dataset_in_use(dataset_store),
-                                  period_selection(basis, *date_keys(dates)))
+        body = scope_preview_body(
+            selected,
+            dataset_in_use(dataset_store),
+            period_selection(basis, *date_keys(dates)),
+            excluded=E.remembered_exclusions(selected.get("carrier"), carrier_memory),
+        )
         if supersede.stale(ticket, "scope preview"):
             raise PreventUpdate
         return body

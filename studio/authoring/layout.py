@@ -77,6 +77,10 @@ def studio_stores() -> list:
         # belongs with: an author who left three pages out means it for the next deck
         # too, and losing that to a refresh means silently building pages they removed.
         dcc.Store(id="qs-slides", data=None, storage_type="local"),
+        # The Carrier Name entities the author unticked, as ``{"carrier", "excluded"}``
+        # (``studio.carrier_entities``). Exclusions are kept for the carrier they were made
+        # for, so a refresh or a trip to the canvas does not quietly tick them back.
+        dcc.Store(id="qs-carrier-names", data=None, storage_type="local"),
         # The active uploaded dataset — ONLY {"active": id, "rev": n}; the data
         # itself lives server-side in the dataset repository, so it survives
         # restarts without the stale-temp-file failure mode.

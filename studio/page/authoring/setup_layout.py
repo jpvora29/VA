@@ -98,6 +98,47 @@ def filter_field(col: str, options: Mapping[str, Any], values: Mapping[str, Any]
     )
 
 
+def carrier_name_field() -> html.Div:
+    """The entities of the chosen carrier group that count towards the deck's premium.
+
+    NOT a ``studio-filter``: those become row filters on every query, and this one must not
+    narrow the market, the ranks or the peers — only the subject's own premium (see
+    :mod:`studio.carrier_entities`). Its callback fills it from the Carrier choice.
+    """
+    return html.Div(
+        [
+            html.Label(["Carrier name",
+                        S.info_tip("qs-tip-carrier-names",
+                                   "The entities of the carrier group whose premium the deck "
+                                   "counts. Every entity starts selected; untick one to leave "
+                                   "its premium out. The deck is still titled by the carrier "
+                                   "group, and the peer list still comes from the group.")],
+                       className="qs6-flabel"),
+            dcc.Dropdown(
+                id="studio-carrier-names",
+                options=[],
+                value=[],
+                multi=True,
+                disabled=True,
+                placeholder="Pick a carrier first",
+                maxHeight=DROPDOWN_MAX_HEIGHT,
+                className="qs6-dd",
+            ),
+        ],
+        className="qs6-field",
+    )
+
+
+def _filter_fields(options: Mapping[str, Any], values: Mapping[str, Any]) -> list:
+    """Every filter in brief order, with Carrier name right after the carrier group."""
+    fields = []
+    for col in SETUP_FILTERS:
+        fields.append(filter_field(col, options, values))
+        if col == "carrier":
+            fields.append(carrier_name_field())
+    return fields
+
+
 # ── the main column ──────────────────────────────────────────────────────────
 
 
@@ -177,8 +218,7 @@ def brief(dataset: Optional[Mapping[str, Any]]) -> html.Section:
 
 def market_and_period(options: Mapping[str, Any], values: Mapping[str, Any]) -> html.Section:
     """The slice of the book, and the timeline — one pane, as a QBR is briefed."""
-    grid = html.Div([filter_field(c, options, values) for c in SETUP_FILTERS],
-                    className="qs6-fgrid")
+    grid = html.Div(_filter_fields(options, values), className="qs6-fgrid")
     timeline = html.Div(
         [
             html.Label(["Timeline",

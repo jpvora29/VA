@@ -1,0 +1,152 @@
+"""Layer 4: the model picks which signed-off analytics tools answer the question.
+
+The tool schemas come from the flow registry, so the model can only name real
+metrics and columns, and it never writes SQL. The filters and the timeframe are
+already resolved, and the prompt says they are applied automatically.
+
+A question whose second half needs the first half's numbers ("the top 3
+carriers, and their growth") is planned in two rounds. In round one the model
+also calls ``continue_after_results``. Round two sees round one's results.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from typing import Any
+
+from core.analytics.tools.catalog import tool_schemas
+from core.chat_mode.contracts import (
+    ChatPlan,
+    PlanStep,
+    ResolvedScope,
+    StepResult,
+    Understanding,
+)
+from core.observability import extract_token_usage, record_token_usage
+
+CONTINUE_TOOL = "continue_after_results"
+
+_CONTINUE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": CONTINUE_TOOL,
+        "description": (
+            "Call this beside your other calls when a later part of the question needs the "
+            "numbers those calls return first, e.g. 'the top 3 carriers and their growth'."
+        ),
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
+_PLANNER_PROMPT = """
+You choose which pre-built analytics functions answer an insurance data question.
+You never write SQL and never produce numbers: each function computes its own figure.
+
+Rules:
+- Call every function the question needs, and no more.
+- The filters and timeframe listed under "Already applied" go on every call
+  automatically. Do not repeat them in `filters`.
+- `group_by` is the dimension a list or breakdown is cut BY. Omit it for a single total.
+- A rank of one carrier among others: compute_rank with NO carrier group_by (the carrier
+  filter picks the subject). A top-N list: compute_breakdown grouped by the carrier column
+  with `top_n`.
+- Growth / YoY / change: when the timeframe is "year to date", use compute_yoy_to_date;
+  otherwise compute_yoy.
+- Peers: a carrier against its peers needs the carrier figure AND the peer average tool.
+  Never list individual peers.
+- If no function computes what was asked, make no call.
+""".strip()
+
+_ROUND_TWO = """
+Round one already ran; its results are below. Now call only what the remaining part of
+the question needs, putting the values you need from these results into `filters`
+(for example the carriers round one found).
+""".strip()
+
+
+def propose_plan(
+    understanding: Understanding,
+    scope: ResolvedScope,
+    earlier: Sequence[StepResult] = (),
+    *,
+    client: Any = None,
+    engine: Any = None,
+) -> ChatPlan:
+    schemas = tool_schemas(scope.flow, engine=engine)
+    if not schemas:
+        return ChatPlan()
+    if not earlier:
+        schemas = [*schemas, _CONTINUE_SCHEMA]
+    messages = build_messages(understanding, scope, earlier)
+    response = resolve_client(client).bind_tools(schemas).invoke(messages)
+    record_token_usage(
+        extract_token_usage(response), label="chat_mode_plan", node="chat_mode"
+    )
+    return read_plan(response)
+
+
+def build_messages(
+    understanding: Understanding,
+    scope: ResolvedScope,
+    earlier: Sequence[StepResult],
+) -> list[Any]:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    system = _PLANNER_PROMPT if not earlier else f"{_PLANNER_PROMPT}\n\n{_ROUND_TWO}"
+    lines = [
+        f"Question: {understanding.question}",
+        f"Measure asked for: {understanding.metric}",
+        f"Parts of the question: {json.dumps(list(understanding.sub_questions))}",
+        f"Already applied filters: {json.dumps(scope.values_by_column())}",
+        f"Already applied timeframe: {scope.period.label if scope.period else 'all years'}",
+        f"Compares with peers: {understanding.mentions_peers}",
+    ]
+    if earlier:
+        lines.append(
+            f"Round one results: {json.dumps(_results_digest(earlier), default=str)}"
+        )
+    return [SystemMessage(content=system), HumanMessage(content="\n".join(lines))]
+
+
+def read_plan(response: Any) -> ChatPlan:
+    """The model's tool calls as plan steps, in the order it made them."""
+    steps: list[PlanStep] = []
+    second_round = False
+    for call in getattr(response, "tool_calls", None) or []:
+        name = _field(call, "name")
+        args = dict(_field(call, "args") or {})
+        if name == CONTINUE_TOOL:
+            second_round = True
+        elif name:
+            steps.append(to_step(name, args))
+    return ChatPlan(steps=tuple(steps), needs_second_round=second_round)
+
+
+def to_step(name: str, args: dict[str, Any]) -> PlanStep:
+    group_by = args.pop("group_by", None) or ()
+    if isinstance(group_by, str):
+        group_by = (group_by,)
+    return PlanStep(
+        name=name,
+        metric=str(args.pop("metric", "") or ""),
+        group_by=tuple(group_by),
+        filters=dict(args.pop("filters", None) or {}),
+        options={k: v for k, v in args.items() if v not in (None, "")},
+    )
+
+
+def resolve_client(client: Any) -> Any:
+    if client is not None:
+        return client
+    from core.llm.predict import tier_client
+
+    return tier_client("balanced")
+
+
+def _results_digest(results: Sequence[StepResult]) -> list[dict[str, Any]]:
+    return [{"tool": r.step.name, "rows": list(r.rows[:15])} for r in results]
+
+
+def _field(call: Any, key: str) -> Any:
+    return call.get(key) if isinstance(call, dict) else getattr(call, key, None)

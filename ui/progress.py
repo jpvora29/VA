@@ -67,6 +67,9 @@ class Step:
 STEPS: Dict[str, Step] = {
     # ── Understanding the question ──────────────────────────────────────────
     "context_filler": Step(UNDERSTAND, "Understanding your question"),
+    # Chat mode (core.chat_mode) reports these four, one per layer.
+    "chat_understand": Step(UNDERSTAND, "Understanding your question"),
+    "chat_match": Step(UNDERSTAND, "Matching names to the data"),
     "clarify_decide": Step(UNDERSTAND, "Understanding your question"),
     "clarify_gate": Step(UNDERSTAND, "Understanding your question"),
     "intent_classifier": Step(UNDERSTAND, "Understanding your question"),
@@ -76,11 +79,13 @@ STEPS: Dict[str, Step] = {
     "survey_normalizer_agent": Step(UNDERSTAND, "Interpreting the question"),
     # ── Deciding what to look at ────────────────────────────────────────────
     "router": Step(PLAN, "Finding the right data"),
+    "chat_plan": Step(PLAN, "Choosing the calculation"),
     "schema_identifier_node": Step(PLAN, "Grounding the question in the data"),
     "planner_node": Step(PLAN, "Planning the analysis"),
     "gpr_planner_node": Step(PLAN, "Planning the premium analysis"),
     "survey_planner": Step(PLAN, "Planning the survey analysis"),
     # ── Getting the numbers ─────────────────────────────────────────────────
+    "chat_fetch": Step(RETRIEVE, "Fetching the numbers"),
     "survey_agent": Step(RETRIEVE, "Reviewing broker-survey data"),
     "gpr_agent": Step(RETRIEVE, "Reviewing premium data"),
     "combiner_agent": Step(RETRIEVE, "Combining survey and premium data"),
@@ -103,6 +108,7 @@ STEPS: Dict[str, Step] = {
     "premium_chart_data_creation": Step(PRESENT, f"{CHART_AGENT_NAME} is designing the chart"),
     "survey_chart_data_creation": Step(PRESENT, f"{CHART_AGENT_NAME} is designing the chart"),
     "chart_picker_node": Step(PRESENT, f"{CHART_AGENT_NAME} is designing the charts"),
+    "chat_write": Step(PRESENT, "Writing the answer"),
     "survey_insight": Step(PRESENT, "Writing the insight"),
     "gpr_insight": Step(PRESENT, "Writing the insight"),
     "gimmi_insight": Step(PRESENT, "Writing the insight"),

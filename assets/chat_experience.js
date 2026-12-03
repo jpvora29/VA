@@ -73,6 +73,10 @@
     // ── Pending turn: optimistic question + live working card ────────────────
     var pending = null;
 
+    // Everything the assistant can put on the page in reply: an answer, or a
+    // clarify card asking one question back. Either ends the working card.
+    var ASSISTANT_TURNS = ".turn-assistant, .clarify-card";
+
     function turnCount(selector) {
         var box = $("chat-box");
         return box ? box.querySelectorAll(selector).length : 0;
@@ -164,7 +168,7 @@
             card: wrap.querySelector(".va-work"),
             bubble: wrap.querySelector(".va-pending-user"),
             users: turnCount(".turn-user"),
-            answers: turnCount(".turn-assistant"),
+            answers: turnCount(ASSISTANT_TURNS),
             t0: performance.now(),
             steps: [],
             started: false,
@@ -469,7 +473,7 @@
             }
             // The answer was published early while the tail (follow-ups) still
             // runs: the card shrinks to one line under the answer.
-            if (pending && turnCount(".turn-assistant") > pending.answers) {
+            if (pending && turnCount(ASSISTANT_TURNS) > pending.answers) {
                 pending.el.classList.add("is-finishing");
                 if (pending.bubble) { pending.bubble.remove(); pending.bubble = null; }
             }
@@ -477,7 +481,7 @@
             // The answer (or a clarify card, or an error — all assistant turns)
             // is on the page: the working card has done its job.
             if (pending && pending.started && !thinking() &&
-                    turnCount(".turn-assistant") > pending.answers) { clearPending(); }
+                    turnCount(ASSISTANT_TURNS) > pending.answers) { clearPending(); }
         }
     }
 

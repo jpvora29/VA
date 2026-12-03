@@ -24,6 +24,7 @@ from ui.answer_layout import scorecards, split_sections
 from ui.components.answer_summary import next_step_band, summary_band, takeaway_list
 from ui.components.evidence import evidence_panel
 from ui.components.scope_bar import scope_bar
+from ui.components.chat_mode import ANALYST, CHAT, conversations_in_mode
 from ui.components.turn import assistant_header, user_footer
 from ui.components.usage_panel import usage_modal
 
@@ -55,6 +56,33 @@ STARTER_SUGGESTIONS = [
      "The three numbers and what to watch",
      "Brief me on Chubb in Canada ahead of a carrier meeting"),
 ]
+
+# Chat mode's starters: quick LOOKUPS, not jobs. Each one is a question Chat
+# answers with one number, a sentence or a short table (same tuple shape).
+CHAT_STARTER_SUGGESTIONS = [
+    ("bi bi-123", "A single number",
+     "One figure, with its filters and timeframe",
+     "What is Chubb's premium in Singapore for 2025?"),
+    ("bi bi-list-ol", "Top carriers in a market",
+     "A short ranked table",
+     "Top 5 carriers by premium in Hong Kong in 2025"),
+    ("bi bi-grid-3x2-gap", "Split by product",
+     "Premium line by line",
+     "Premium by product in Hong Kong for 2024"),
+    ("bi bi-calendar3", "This quarter so far",
+     "Up to the latest month in the data",
+     "Total premium in Singapore this quarter"),
+    ("bi bi-people", "Against the peer average",
+     "Peers are averaged, never named",
+     "How does AIG's premium in Singapore compare with the peer average?"),
+    ("bi bi-chat-square-heart", "A survey score",
+     "Broker ratings in one line",
+     "What is AXA's NPS this year?"),
+]
+
+#: Chat starters' chip ids start here, clear of the Analyst starters (0..) and
+#: the memory chips (100.., 200..), so both welcome screens can be mounted.
+CHAT_STARTER_IDX = 300
 
 
 def _greeting(hour: int | None = None) -> str:
@@ -342,6 +370,14 @@ def starter_chips(starters: list[str] | None = None) -> list:
     ]
 
 
+def chat_starter_chips() -> list:
+    """Chat mode's six quick-lookup starters."""
+    return [
+        starter_chip(outcome, question, icon, CHAT_STARTER_IDX + index, value)
+        for index, (icon, outcome, value, question) in enumerate(CHAT_STARTER_SUGGESTIONS)
+    ]
+
+
 def _memory_chip(text: str, question: str, icon: str, idx: int, kind: str):
     """One remembered thing, as a chip that loads a question about it."""
     return html.Button(
@@ -406,13 +442,12 @@ def display_name(name: str) -> str:
 
 def welcome_hero(name: str = "", starters: list[str] | None = None, *,
                  focus=None, conversations: list | None = None):
-    """The empty state: who you are, what you were doing, what you can ask.
+    """The empty state: who you are, then what the active mode is for.
 
-    Reading order is a morning routine. The greeting and the date say the product
-    knows who and when; the memory strip offers yesterday's work back in one
-    click; the six starters name the jobs this tool does, each loading a question
-    you can edit before it runs. The composer sits directly under all of it —
-    on an empty chat the whole group is centred (see `va_shell_chat_v2.css`).
+    The greeting is shared; below it each mode has its own screen (subtitle,
+    memory, starters). Both are mounted and CSS shows the one for the active rail
+    tab (``.ask-icg-pane.is-mode-*``), so switching tabs swaps the starters at once
+    without a round trip, the way a product switcher does.
     """
     who = display_name(name)
     return html.Div(
@@ -433,13 +468,48 @@ def welcome_hero(name: str = "", starters: list[str] | None = None, *,
                 ],
                 className="welcome-title",
             ),
+            chat_welcome(conversations),
+            analyst_welcome(starters, focus, conversations),
+        ],
+        className="welcome-hero",
+    )
+
+
+def chat_welcome(conversations: list | None = None) -> html.Div:
+    """Chat mode's screen: quick lookups that get a straight answer."""
+    return html.Div(
+        [
+            html.P(
+                "Ask a quick question and get a straight answer: a number, a sentence "
+                "or a short table, with the filters and timeframe always shown.",
+                className="welcome-subtitle",
+            ),
+            welcome_memory(None, conversations_in_mode(conversations, CHAT)),
+            html.Div(
+                [html.I(className="bi bi-chat-left-text"), "Ask something quick"],
+                className="welcome-section-label",
+            ),
+            html.Div(
+                chat_starter_chips(),
+                id="chat-starter-suggestions",
+                className="suggestion-grid",
+            ),
+        ],
+        className="welcome-mode welcome-mode-chat",
+    )
+
+
+def analyst_welcome(starters: list[str] | None, focus, conversations: list | None) -> html.Div:
+    """Analyst mode's screen: the six business jobs and what memory knows."""
+    return html.Div(
+        [
             html.P(
                 "What would you like to understand today? Ask about premium, share of "
                 "wallet, peer benchmarks, whitespace or broker sentiment — every figure "
                 "comes from the governed data.",
                 className="welcome-subtitle",
             ),
-            welcome_memory(focus, conversations, starters),
+            welcome_memory(focus, conversations_in_mode(conversations, ANALYST), starters),
             html.Div([html.I(className="bi bi-lightning"), "Start with a business question"],
                      className="welcome-section-label"),
             html.Div(
@@ -448,7 +518,7 @@ def welcome_hero(name: str = "", starters: list[str] | None = None, *,
                 className="suggestion-grid",
             ),
         ],
-        className="welcome-hero",
+        className="welcome-mode welcome-mode-analyst",
     )
 
 
