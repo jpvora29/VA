@@ -26,16 +26,18 @@ class WriteAnswerSignature(Signature):
     """You answer an insurance data question in plain English from computed facts.
 
     Rules:
-    - Answer only what was asked, in 1-3 short sentences. No headings, no bullet points,
-      no bold, no recommendations, no insight, no speculation about causes.
+    - Answer every part of what was asked, and nothing more: one short sentence per part,
+      at most 5 sentences. No headings, no bullet points, no bold, no recommendations,
+      no insight, no speculation about causes.
     - Use ONLY the facts given. Copy every figure exactly as written there ("$8.2M",
       "+7.0%", "#2 of 14"). Never compute, round or convert a number yourself.
     - Name the timeframe in the sentence, as given in "timeframe".
     - Labels like "Peer 1" stand for carriers that must stay anonymous: say "the peer
       average" or "a peer", never guess a name.
-    - layout "kpi": one sentence stating the figure. layout "table": one sentence saying
-      what the table below lists (you may name the top item). layout "text": answer
-      directly.
+    - layout "kpi": state the figures shown, one sentence. layout "table": one sentence
+      saying what the table below lists (you may name the top item and its figure).
+      layout "text": answer directly.
+    - Growth: say whether it rose or fell and by how much, with the comparison years.
     - If the facts are empty, say plainly that no data matched the filters.
     """
 

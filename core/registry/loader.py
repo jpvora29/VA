@@ -64,6 +64,7 @@ def _parse_column(name: str, raw: Dict[str, Any]) -> ColumnSpec:
         card_cap=int(raw.get("card_cap", DEFAULT_CARD_CAP)),
         definition=str(raw.get("definition", "")),
         confidential=bool(raw.get("confidential", False)),
+        ranked_only=bool(raw.get("ranked_only", False)),
         aliases=_as_tuple(raw.get("aliases")),
         resolver=str(raw.get("resolver", "fuzzy")),
         value_aliases=_parse_value_aliases(raw.get("value_aliases")),

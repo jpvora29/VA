@@ -49,12 +49,20 @@ Rules:
   automatically. Do not repeat them in `filters`.
 - `group_by` is the dimension a list or breakdown is cut BY. Omit it for a single total.
 - A rank of one carrier among others: compute_rank with NO carrier group_by (the carrier
-  filter picks the subject). A top-N list: compute_breakdown grouped by the carrier column
-  with `top_n`.
-- Growth / YoY / change: when the timeframe is "year to date", use compute_yoy_to_date;
-  otherwise compute_yoy.
+  filter picks the subject). A top-N list: compute_breakdown grouped by the column being
+  ranked, with `top_n` set to N.
+- Top clients / accounts / insureds: compute_breakdown grouped by CLIENT_NAME with
+  `top_n` (default 5). Never Client_Segment unless the question says "segment".
+- Growth / YoY / change / trend: compute_yoy, cut like the rest of the answer (e.g.
+  growth by product = compute_yoy grouped by the product column). The timeframe already
+  makes it like-for-like, so never use compute_yoy_to_date.
+- Performance / "how is X doing" / overview of a carrier: its premium (compute_breakdown),
+  its growth (compute_yoy) and its rank (compute_rank), all three.
+- Share of the carrier's own book by product: compute_share_of_portfolio. Its share of
+  Marsh's book: compute_share_of_wallet.
 - Peers: a carrier against its peers needs the carrier figure AND the peer average tool.
   Never list individual peers.
+- A question with several parts gets a call for every part.
 - If no function computes what was asked, make no call.
 """.strip()
 

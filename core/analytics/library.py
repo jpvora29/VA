@@ -117,14 +117,21 @@ def _measure_by_cut(
 # ── Tier 1 — atomic, shared ────────────────────────────────────────────────
 
 @_on_frames(P.compute_breakdown)
-def compute_breakdown(args: PrimitiveArgs, *, engine: Optional[Any] = None) -> List[AnalyticsFact]:
-    """The measure (premium/score) per group_by cut, under the given filters."""
+def compute_breakdown(
+    args: PrimitiveArgs, *, top_n: int = 0, engine: Optional[Any] = None
+) -> List[AnalyticsFact]:
+    """The measure (premium/score) per group_by cut, under the given filters.
+
+    ``top_n`` keeps only the N largest cuts ("top 5 clients"); 0 keeps them all.
+    """
     spec = flow_spec(args.flow)
     eng = resolve_engine(engine)
     column, agg = resolve_measure(spec, args.metric)
     cuts, rows = _measure_by_cut(
         spec, eng, column=column, agg=agg, group_by=args.group_by, filters=args.filters
     )
+    if cuts and top_n > 0:
+        rows = rows[:top_n]
     return [
         AnalyticsFact(
             name="breakdown",

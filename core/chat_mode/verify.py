@@ -59,6 +59,8 @@ def allowed_numbers(
     if scope.period is not None:
         sources.append(scope.period.label)
         sources.extend(str(y) for y in scope.period.years)
+        # A growth sentence names the year it compares with ("up 7% on 2024").
+        sources.extend(str(y - 1) for y in scope.period.years)
     sources.extend(_body_text(body))
     return {n for source in sources for n in numbers_in(source)}
 

@@ -64,9 +64,13 @@ class UnderstandSignature(Signature):
     - wants_list: true for top-N, rankings, "by product", "list", "table", "breakdown".
     - sub_questions: split a question with several asks into plain sub-questions, in
       order. One item for a simple question.
+    - "Performance", "how is X doing" or an overview means the premium picture
+      (premium, growth, rank) in "gpr" unless survey words are used: metric
+      "performance". "Accounts", "clients" and "insureds" are clients: metric
+      "premium", wants_list true for "top" clients; they are not names.
     - clarify_question / clarify_options: only when the MEANING is genuinely unclear
-      (e.g. "performance" could be premium or survey score). Two to four options.
-      Leave empty when a sensible reading exists. Never ask about names or dates.
+      and no sensible reading exists. Two to four options. Leave empty otherwise.
+      Never ask about names or dates.
     - kind: "data_question" for anything answerable from the data; "greeting";
       "help" ("what can you do?"); "set_preference" ("remember my market is
       Singapore", "always show tables"); "clear_preferences" ("forget my

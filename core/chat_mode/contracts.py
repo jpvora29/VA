@@ -214,8 +214,12 @@ class AnswerBody:
 
     shape: AnswerShape = "text"
     kpi: KpiFigure | None = None
+    #: Further figures shown beside the main KPI ("How is AIG doing?": rank).
+    more: tuple[KpiFigure, ...] = ()
     columns: tuple[str, ...] = ()
     rows: tuple[dict[str, str], ...] = ()
+    #: The table is a top-N list, so the UI numbers its rows.
+    ranked: bool = False
 
 
 @dataclass(frozen=True)

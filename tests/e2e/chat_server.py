@@ -360,6 +360,19 @@ class FixtureWorkflow:
         return self.states.get(thread_id, {})
 
 
+def add_client_names(engine):
+    """A client column for the browser fixture, so "top clients" can be asked.
+
+    Added here, not in ``fixture_engine``: tests that read the table's columns
+    keep the shape they were written against.
+    """
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE GPR ADD COLUMN CLIENT_NAME TEXT"))
+        conn.execute(text(
+            "UPDATE GPR SET CLIENT_NAME = Product_Line || ' Client ' || substr(Billing_Date, 6, 2)"
+        ))
+
+
 def main():
     if not os.environ.get("APP_DB_PATH"):
         raise RuntimeError("Set APP_DB_PATH to a disposable test database")
@@ -367,6 +380,7 @@ def main():
     from tests.chat_mode.offline import offline_chat_deps_factory
     from ui import callbacks
     workflow = FixtureWorkflow()
+    add_client_names(workflow.engine)
     callbacks.langgraph = workflow
     callbacks.chat_deps_factory = offline_chat_deps_factory(workflow.engine)
     app.run(host="127.0.0.1", port=int(os.environ.get("PORT", "8093")), debug=False, threaded=True)

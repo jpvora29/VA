@@ -1,5 +1,7 @@
 """Chat mode in the UI: the transcript it commits, the clarify card it reuses, the plain card."""
 
+from dataclasses import asdict
+
 from core.chat_mode.contracts import (
     AnswerBody,
     ChatResult,
@@ -93,7 +95,7 @@ def test_the_plain_card_states_the_answer_filters_and_timeframe():
     shown = text_of(plain_answer(message))
     for expected in (
         "$12.4M",
-        "Carrier: ",
+        "Carrier",
         "AIG",
         "Singapore",
         "from last question",
@@ -101,6 +103,62 @@ def test_the_plain_card_states_the_answer_filters_and_timeframe():
         "2026 is not in the data yet.",
     ):
         assert expected in shown
+
+
+def test_filters_timeframe_and_measure_are_one_row_of_pills_above_the_answer():
+    state = {"chat_mode_result": result_payload(answered(), "q")}
+    message = commit_chat_mode_turn({"messages": []}, state)["messages"][-1]
+    card = plain_answer(message).children[1]
+    strip, body = card.children[0], card.children[1]
+    pills = strip.children[0]
+    assert pills.className == "chat-pills"
+    classes = [pill.className for pill in pills.children]
+    assert classes == [
+        "chat-chip chat-chip-asked",
+        "chat-chip chat-chip-inherited",
+        "chat-chip chat-chip-context chat-chip-timeframe",
+        "chat-chip chat-chip-context chat-chip-measure",
+    ]
+    assert "$12.4M" in text_of(body)
+
+
+def test_a_performance_answer_shows_side_tiles_beside_the_main_figure():
+    body = AnswerBody(
+        shape="kpi",
+        kpi=KpiFigure("Premium", "$12.4M", "+7% YoY growth", 1),
+        more=(KpiFigure("Rank", "#3 of 12"),),
+    )
+    message = {"content": "x", "chat_body": asdict(body)}
+    tiles = plain_answer(message).children[1].children[1].children[0].children
+    assert [t.className for t in tiles] == ["chat-kpi is-main", "chat-kpi"]
+    assert "#3 of 12" in text_of(tiles[1]) and "+7% YoY growth" in text_of(tiles[0])
+
+
+def test_a_top_n_table_numbers_its_rows_and_colours_growth():
+    body = AnswerBody(
+        shape="table",
+        columns=("Client", "Premium", "YoY growth %"),
+        rows=(
+            {"Client": "Acme", "Premium": "$5.6M", "YoY growth %": "+7%"},
+            {"Client": "Beta", "Premium": "$3.1M", "YoY growth %": "-2.5%"},
+        ),
+        ranked=True,
+    )
+    message = {"content": "x", "chat_body": asdict(body)}
+    table = plain_answer(message).children[1].children[1].children[1].children
+    head, rows = table.children[0], table.children[1].children
+    assert [th.children for th in head.children.children] == [
+        "#",
+        "Client",
+        "Premium",
+        "YoY growth %",
+    ]
+    first, second = rows[0].children, rows[1].children
+    assert first[0].children.children == "1"
+    assert first[1].className == "chat-td-name"
+    assert first[2].className == "chat-td-num"
+    assert first[3].className == "chat-td-num is-up"
+    assert second[3].className == "chat-td-num is-down"
 
 
 def test_a_resume_answers_the_pending_question():

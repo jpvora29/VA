@@ -217,8 +217,14 @@
     // the card stays, saying so, until the answer is on the page. Removing it
     // when the run ended left the reader looking at their own question for
     // as long as the render took.
+    function answerArrived() {
+        return !!pending && turnCount(ASSISTANT_TURNS) > pending.answers;
+    }
+
     function finishPending() {
         if (!pending) { return; }
+        // The answer landed before the run flag dropped: nothing left to wait for.
+        if (answerArrived()) { clearPending(); return; }
         pushStep("Preparing your answer");
         pending.finishing = true;
         clearTimeout(pending.guard);
@@ -471,17 +477,14 @@
                 pending.bubble.remove();
                 pending.bubble = null;
             }
-            // The answer was published early while the tail (follow-ups) still
-            // runs: the card shrinks to one line under the answer.
-            if (pending && turnCount(ASSISTANT_TURNS) > pending.answers) {
-                pending.el.classList.add("is-finishing");
-                if (pending.bubble) { pending.bubble.remove(); pending.bubble = null; }
-            }
             if (!realHero()) { showWelcomeAgain(); }
             // The answer (or a clarify card, or an error — all assistant turns)
-            // is on the page: the working card has done its job.
-            if (pending && pending.started && !thinking() &&
-                    turnCount(ASSISTANT_TURNS) > pending.answers) { clearPending(); }
+            // is on the page: the working card has done its job. This holds even
+            // while the run is still flagged busy (an early-published answer whose
+            // follow-ups still run, or a stop button that hides a poll later): the
+            // stop button says the tail is running, and a progress bar under a
+            // finished answer read as "still working".
+            if (answerArrived()) { clearPending(); }
         }
     }
 

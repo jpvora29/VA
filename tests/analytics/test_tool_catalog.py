@@ -55,7 +55,12 @@ def test_group_by_enum_is_the_registry_dimension_list():
     ]["enum"]
     assert "Product_Line" in enum
     assert "Premium" not in enum          # a measure is computed, never grouped by
-    assert "CLIENT_NAME" not in enum      # confidential columns are never a cut
+    # Confidential columns are never an open cut; a ranked-only one (clients) may
+    # still cut a top-N list, which only compute_breakdown offers.
+    assert "Carrier_Name" not in enum
+    assert "CLIENT_NAME" in enum
+    rank = _schema("gpr", "compute_rank")["parameters"]["properties"]["group_by"]
+    assert "CLIENT_NAME" not in rank["items"]["enum"]
 
 
 def test_metric_enum_is_the_flow_metric_list():

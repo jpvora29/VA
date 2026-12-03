@@ -223,7 +223,9 @@ gpr:
     Client_Segment: {role: entity, card_cap: 30, resolver: semantic, aliases: [segment]}
     SIC_Major_Class: {role: entity, card_cap: 8, resolver: semantic, aliases: [industry, sic]}
     SIC_Minor_Class: {role: entity, card_cap: 8, resolver: semantic}
-    CLIENT_NAME: {role: entity, card_cap: 8, confidential: true, aliases: [client, insured]}
+    # Never an open-ended cut, but a carrier's top clients by premium is a fair ask:
+    # ranked_only lets a top-N list (compute_breakdown with top_n) group by it.
+    CLIENT_NAME: {role: entity, card_cap: 8, confidential: true, ranked_only: true, aliases: [client, insured, account]}
     Premium: {role: measure, aliases: [gross premium, revenue, book, gwp, written premium, gross written premium]}
     Billing_Date: {role: temporal}
     Year: {role: temporal, card_cap: 30}

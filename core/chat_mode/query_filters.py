@@ -25,18 +25,26 @@ COMPARISON_TOOLS = frozenset(
 )
 
 
+#: Tools that place a carrier in the whole market. The carrier filter picks whose
+#: row to show (``execute.keep_named_carriers``); it must not narrow the field
+#: being ranked, or every carrier is "#1 of 1".
+MARKET_TOOLS = frozenset({"compute_rank"})
+
+
 def year_column(flow: str) -> str:
     return str(flow_spec(flow).date_columns.get("year") or "")
 
 
 def query_filters(scope: ResolvedScope, tool_name: str) -> dict[str, Any]:
-    filters: dict[str, Any] = {f.column: _one_or_many(f.values) for f in scope.filters}
+    filters: dict[str, Any] = {
+        f.column: _one_or_many(f.values)
+        for f in scope.filters
+        if not (tool_name in MARKET_TOOLS and f.kind == "carrier")
+    }
     period = scope.period
     if period is None or not period.years:
         return filters
-    years = period.years
-    if tool_name in COMPARISON_TOOLS and len(years) == 1:
-        years = (years[0] - 1, years[0])
+    years = comparison_years(period.years, tool_name)
     column = year_column(scope.flow)
     if column:
         filters[column] = _one_or_many(years)
@@ -45,6 +53,20 @@ def query_filters(scope: ResolvedScope, tool_name: str) -> dict[str, Any]:
             period.grain, period.last, period.first or 1
         )
     return filters
+
+
+def comparison_years(years: tuple[int, ...], tool_name: str) -> tuple[int, ...]:
+    """The years a call reads: a comparison also needs the year before the first.
+
+    "Growth over 2023-2025" must show 2023's growth too, so YoY reads 2022 as well.
+    The other comparison tools compare the span they are given, so only a single
+    year is widened for them.
+    """
+    if tool_name not in COMPARISON_TOOLS:
+        return years
+    if len(years) == 1 or tool_name == "compute_yoy":
+        return (min(years) - 1, *years)
+    return years
 
 
 def _one_or_many(values: tuple[Any, ...]) -> Any:

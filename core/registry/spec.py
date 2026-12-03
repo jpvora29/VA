@@ -77,6 +77,9 @@ class ColumnSpec:
     card_cap: int = DEFAULT_CARD_CAP
     definition: str = ""
     confidential: bool = False
+    # A confidential column that may still be RANKED: a top-N list cut by it is
+    # allowed (the top clients of a carrier), an open-ended breakdown is not.
+    ranked_only: bool = False
     aliases: Tuple[str, ...] = ()
     resolver: str = "fuzzy"  # fuzzy | semantic — see RESOLVERS
     # Value-level synonyms: (canonical_value, (synonym, ...)). Acronyms and

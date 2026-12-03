@@ -203,18 +203,23 @@ def _fact(name: str, value: float, unit: str, rendered: str,
 # ── Tier 1 — atomic, shared ──────────────────────────────────────────────────
 
 
-def compute_breakdown(source: FrameSource, args: PrimitiveArgs) -> List[AnalyticsFact]:
-    """The measure per group_by cut, under the given filters."""
+def compute_breakdown(
+    source: FrameSource, args: PrimitiveArgs, *, top_n: int = 0
+) -> List[AnalyticsFact]:
+    """The measure per group_by cut, under the given filters; ``top_n`` keeps the largest N."""
     spec, frame, column, agg = _prepared(args, source)
     cuts = _cuts(spec, _primary(source, spec), args.group_by)
     if frame is None or cuts is None:
         return []
     if frame.empty:
         return _empty_breakdown(column, agg, cuts)
+    cells = _aggregate(frame, column, agg, cuts)
+    if cuts and top_n > 0:
+        cells = cells[:top_n]
     return [
         _fact("breakdown", value, column, f"{value:,.1f}", dims,
               f'{agg}({column}) by {", ".join(cuts) or "all"}', {**dims, "value": value})
-        for dims, value in _aggregate(frame, column, agg, cuts)
+        for dims, value in cells
     ]
 
 

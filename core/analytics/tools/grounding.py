@@ -21,7 +21,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.analytics.sql import find_metric, flow_spec
-from core.analytics.tools.catalog import CATALOG, ToolSpec, dimension_columns
+from core.analytics.tools.catalog import (
+    CATALOG,
+    ToolSpec,
+    groupable_columns,
+    ranked_columns,
+)
 
 # (flow, column, term) -> exact stored values, best match first.
 ValueMatcher = Callable[[str, str, str], List[str]]
@@ -106,7 +111,9 @@ def _ground_group_by(
     if not tool.groupable:
         return (), []
     spec = flow_spec(flow)
-    allowed = {name.lower(): name for name in dimension_columns(spec, engine=engine)}
+    allowed = {
+        name.lower(): name for name in groupable_columns(tool, spec, engine=engine)
+    }
     kept: List[str] = []
     dropped: List[str] = []
     for column in requested or ():
@@ -245,16 +252,30 @@ def ground_call(
         # answers a different question. Rejection routes the turn to LLM-SQL.
         return None, RejectedCall(name, f"ungrounded filter(s): {list(filters.dropped)}")
 
+    options = _ground_options(tool, call)
+    if any(column in ranked_columns(flow_spec(flow)) for column in group_by):
+        options["top_n"] = bounded_top_n(options.get("top_n"))
     return (
         GroundedCall(
             name=name,
             metric=metric,
             group_by=group_by,
             filters=filters.values,
-            options=_ground_options(tool, call),
+            options=options,
         ),
         None,
     )
+
+
+#: A list cut by a ranked-only column (clients) is always a short top-N list.
+RANKED_TOP_N_DEFAULT = 10
+RANKED_TOP_N_MAX = 25
+
+
+def bounded_top_n(requested: int | None) -> int:
+    if not requested or requested < 1:
+        return RANKED_TOP_N_DEFAULT
+    return min(int(requested), RANKED_TOP_N_MAX)
 
 
 def ground_calls(

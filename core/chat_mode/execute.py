@@ -21,7 +21,7 @@ from core.chat_mode.contracts import (
     StepResult,
     ValueMatcher,
 )
-from core.chat_mode.query_filters import query_filters
+from core.chat_mode.query_filters import MARKET_TOOLS, query_filters
 
 
 def execute_plan(
@@ -59,14 +59,74 @@ def run_step(
         engine=engine,
         subject=scope.subject(),
     )
-    facts = tuple(evidence.facts)
+    facts = keep_named_carriers(step, tuple(evidence.facts), scope)
+    return step_result(
+        step,
+        facts,
+        redactor,
+        rejected="could not run" if evidence.skipped and not facts else "",
+    )
+
+
+def keep_named_carriers(
+    step: PlanStep, facts: tuple[Any, ...], scope: ResolvedScope
+) -> tuple[Any, ...]:
+    """A market-wide rank, cut back to the carriers the question named."""
+    if step.name not in MARKET_TOOLS:
+        return facts
+    named = {
+        str(value).lower()
+        for f in scope.filters
+        if f.kind == "carrier"
+        for value in f.values
+    }
+    if not named:
+        return facts
+    return tuple(f for f in facts if str(f.dims.get("entity", "")).lower() in named)
+
+
+def step_result(
+    step: PlanStep, facts: tuple[Any, ...], redactor: PeerRedactor, rejected: str = ""
+) -> StepResult:
     return StepResult(
         step=step,
         facts=facts,
         rows=tuple(redactor.rows(facts_to_rows(facts))),
         digest=tuple(public_facts_digest(facts, redactor)),
-        rejected="could not run" if evidence.skipped and not facts else "",
+        rejected=rejected,
     )
+
+
+def focus_on_ranked(
+    results: tuple[StepResult, ...], redactor: PeerRedactor
+) -> tuple[StepResult, ...]:
+    """Keep a top-N list's companions to the same N names.
+
+    "The top 5 carriers and their growth" runs growth for every carrier; the table
+    should still list the five. Each step cut the same way as a top-N step keeps
+    only the facts for the names that list returned.
+    """
+    ranked = next((r for r in results if r.step.options.get("top_n") and r.facts), None)
+    if ranked is None or not ranked.step.group_by:
+        return results
+    cut = ranked.step.group_by
+    names = {cut_key(fact, cut) for fact in ranked.facts}
+    return tuple(
+        result
+        if result is ranked or result.step.group_by != cut
+        else step_result(
+            result.step,
+            tuple(f for f in result.facts if cut_key(f, cut) in names),
+            redactor,
+            result.rejected,
+        )
+        for result in results
+    )
+
+
+def cut_key(fact: Any, cut: tuple[str, ...]) -> tuple[str, ...]:
+    dims = getattr(fact, "dims", None) or {}
+    return tuple(str(dims.get(column)) for column in cut)
 
 
 def as_call(step: PlanStep) -> dict[str, Any]:

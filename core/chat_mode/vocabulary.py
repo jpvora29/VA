@@ -56,6 +56,7 @@ COLUMN_LABELS: dict[str, str] = {
     "Business_Line": "Business line",
     "Cover_Line": "Cover line",
     "Client_Segment": "Segment",
+    "CLIENT_NAME": "Client",
     "SIC_Major_Class": "Industry",
     "SIC_Minor_Class": "Industry (detail)",
     "SurveyPractice": "Practice",

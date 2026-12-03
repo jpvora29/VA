@@ -27,7 +27,7 @@ from core.chat_mode.contracts import (
     Transparency,
     Understanding,
 )
-from core.chat_mode.execute import execute_plan
+from core.chat_mode.execute import execute_plan, focus_on_ranked
 from core.chat_mode.figures import answer_facts, fact_lines
 from core.chat_mode.mapping import map_entities
 from core.chat_mode.memory import load_memory
@@ -163,13 +163,14 @@ class ChatResultBuilder:
         )
         self._plan = apply_policies(plan, self._understanding, self._scope)
         self._deps.on_step("chat_fetch")
-        self._results = execute_plan(
+        results = execute_plan(
             self._plan,
             self._scope,
             engine=self._deps.engine,
             matcher=self._deps.matcher,
             redactor=self._redactor,
         )
+        self._results = focus_on_ranked(results, self._redactor)
         return self
 
     def add_second_round_results(self) -> ChatResultBuilder:
@@ -185,7 +186,12 @@ class ChatResultBuilder:
             client=self._deps.planner_client,
             engine=self._deps.engine,
         )
-        plan = apply_policies(plan, self._understanding, self._scope)
+        plan = apply_policies(
+            plan,
+            self._understanding,
+            self._scope,
+            earlier=tuple(r.step for r in self._results),
+        )
         more = execute_plan(
             plan,
             self._scope,
@@ -193,7 +199,7 @@ class ChatResultBuilder:
             matcher=self._deps.matcher,
             redactor=self._redactor,
         )
-        self._results = (*self._results, *more)
+        self._results = focus_on_ranked((*self._results, *more), self._redactor)
         return self
 
     # ── The answer ──────────────────────────────────────────────────────────

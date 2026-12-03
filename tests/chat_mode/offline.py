@@ -67,7 +67,11 @@ def read_question(question: str) -> dict[str, Any]:
     return understanding(
         entities=entities,
         time_phrase=time_phrase,
-        metric="yoy growth" if "growth" in q else "premium",
+        metric="yoy growth"
+        if "growth" in q
+        else "performance"
+        if re.search(r"perform|doing", q)
+        else "premium",
         wants_list=bool(re.search(r"\btop\b|\bby product\b|\blist\b|\btable\b", q)),
         is_follow_up=q.startswith(("what about", "and ", "how about")),
         mentions_peers="peer" in q,
@@ -76,6 +80,15 @@ def read_question(question: str) -> dict[str, Any]:
 
 def plan_for(question: str) -> list[dict[str, Any]]:
     q = question.lower()
+    if "client" in q or "account" in q:
+        return [
+            {
+                "name": "compute_breakdown",
+                "metric": "premium",
+                "group_by": ["CLIENT_NAME"],
+                "top_n": 5,
+            }
+        ]
     if "top" in q:
         return [
             {

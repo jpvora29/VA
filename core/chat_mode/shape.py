@@ -1,6 +1,8 @@
 """Choose how an answer is laid out, and build the deterministic part of it.
 
     one value (or one value plus its growth)   -> KPI card
+    a few headline figures (premium, growth,
+    rank) for the same scope                   -> KPI card with side figures
     a list, a breakdown, or more than 3 rows   -> table
     anything else                              -> plain text
 
@@ -37,7 +39,13 @@ from core.chat_mode.vocabulary import column_label
 
 _TABLE_ROW_LIMIT = 50
 _TEXT_ROW_LIMIT = 3
+_KPI_LIMIT = 4
 _DELTA_KINDS = {columns.SIGNED_PERCENT}
+#: Dims a headline figure carries without being a slice: its year, and the
+#: carrier a rank is for.
+_SCOPE_DIMS = frozenset({"year", "through", "grain", "entity"})
+_HELPER_DIMS = frozenset({"through", "grain"})
+_PERIOD_DIMS = frozenset({"year", "Year", "Survey_Year", "quarter", "month", "period"})
 
 
 def choose_shape(
@@ -52,23 +60,38 @@ def choose_shape(
     rows = facts_to_rows(answer_facts(results))
     if saved_value(prefs, "answer_format") == "table" and len(rows) > 1:
         return "table"
-    if kpi_pair(lines) is not None and not understanding.wants_list:
+    if kpi_set(lines) is not None and not understanding.wants_list:
         return "kpi"
     if understanding.wants_list or len(rows) > _TEXT_ROW_LIMIT:
         return "table"
     return "text"
 
 
-def kpi_pair(lines: Sequence[FactLine]) -> tuple[FactLine, FactLine | None] | None:
-    """One figure, or one figure plus one growth figure for the same cut."""
+def kpi_set(
+    lines: Sequence[FactLine],
+) -> tuple[FactLine, FactLine | None, tuple[FactLine, ...]] | None:
+    """The main figure, its growth, and up to two more headline figures.
+
+    One line is always a KPI. Two to four lines are a KPI set only when each is a
+    single headline figure for the whole scope (no product or market cut) and no
+    measure repeats: "How is AIG doing?" is premium + growth + rank.
+    """
     if len(lines) == 1:
-        return lines[0], None
-    if len(lines) == 2:
-        deltas = [line for line in lines if line.kind in _DELTA_KINDS]
-        mains = [line for line in lines if line.kind not in _DELTA_KINDS]
-        if len(deltas) == 1 and len(mains) == 1:
-            return mains[0], deltas[0]
-    return None
+        return lines[0], None, ()
+    if not 2 <= len(lines) <= _KPI_LIMIT or any(is_cut(line) for line in lines):
+        return None
+    if len({line.measure for line in lines}) != len(lines):
+        return None
+    deltas = [line for line in lines if line.kind in _DELTA_KINDS]
+    mains = [line for line in lines if line.kind not in _DELTA_KINDS]
+    if not mains or len(deltas) > 1:
+        return None
+    return mains[0], (deltas[0] if deltas else None), tuple(mains[1:])
+
+
+def is_cut(line: FactLine) -> bool:
+    """True when the fact belongs to one slice (a product, a market), not the scope."""
+    return any(key not in _SCOPE_DIMS for key in line.dims)
 
 
 # ── Body builders, one per shape ────────────────────────────────────────────
@@ -77,17 +100,18 @@ def kpi_pair(lines: Sequence[FactLine]) -> tuple[FactLine, FactLine | None] | No
 def build_kpi(
     results: Sequence[StepResult], flow: str, redactor: PeerRedactor
 ) -> AnswerBody:
-    pair = kpi_pair(fact_lines(results, flow))
-    if pair is None:
+    figures = kpi_set(fact_lines(results, flow))
+    if figures is None:
         return AnswerBody(shape="text")
-    main, delta = pair
+    main, delta, more = figures
     figure = KpiFigure(
         label=main.measure,
         value=main.value,
         delta=f"{delta.value} {delta.measure.split(' %')[0]}".strip() if delta else "",
         delta_sign=_sign(delta.raw) if delta else 0,
     )
-    return AnswerBody(shape="kpi", kpi=figure)
+    side = tuple(KpiFigure(label=line.measure, value=line.value) for line in more)
+    return AnswerBody(shape="kpi", kpi=figure, more=side)
 
 
 def build_table(
@@ -97,7 +121,7 @@ def build_table(
     kinds = kinds_for(flow, facts)
     rendered = {fact_column(f): f.rendered for f in facts if f.rendered}
     rows = redactor.rows(facts_to_rows(facts))[:_TABLE_ROW_LIMIT]
-    keys = visible_columns(rows)
+    keys = without_constant_context(visible_columns(rows), rows)
     headers = tuple(header_for(key, kinds) for key in keys)
     table = tuple(
         {
@@ -106,7 +130,8 @@ def build_table(
         }
         for row in rows
     )
-    return AnswerBody(shape="table", columns=headers, rows=table)
+    ranked = any(r.step.options.get("top_n") for r in results if r.facts)
+    return AnswerBody(shape="table", columns=headers, rows=table, ranked=ranked)
 
 
 def build_text(
@@ -135,6 +160,24 @@ def visible_columns(rows: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
     if "entity" in keys and any(k in keys for k in ("Carrier_Group", "Carrier")):
         keys.remove("entity")
     return tuple(keys)
+
+
+def without_constant_context(
+    keys: tuple[str, ...], rows: Sequence[Mapping[str, Any]]
+) -> tuple[str, ...]:
+    """Drop period columns that say the same thing on every row.
+
+    The timeframe strip already names the year; "Year 2025" on each of ten rows,
+    or the to-date tool's "through" and "grain" helpers, is noise.
+    """
+    if len(rows) < 2:
+        return tuple(k for k in keys if k not in _HELPER_DIMS)
+    return tuple(
+        k
+        for k in keys
+        if k not in _HELPER_DIMS
+        and not (k in _PERIOD_DIMS and len({str(r.get(k)) for r in rows}) == 1)
+    )
 
 
 def header_for(key: str, kinds: Mapping[str, str]) -> str:
@@ -170,6 +213,7 @@ _DIMENSION_KEYS = frozenset(
         "Business_Line",
         "Cover_Line",
         "Client_Segment",
+        "CLIENT_NAME",
         "SIC_Major_Class",
         "SIC_Minor_Class",
         "SurveyPractice",

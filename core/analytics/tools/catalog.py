@@ -76,6 +76,7 @@ _SPECS: Tuple[ToolSpec, ...] = (
         use_when="the question asks for a value, a total, or a split across one or more dimensions.",
         flows=("gpr", "survey"),
         default_metric={"gpr": "premium", "survey": "score"},
+        options=_TOP_N,
     ),
     ToolSpec(
         name="compute_rank",
@@ -295,6 +296,26 @@ def dimension_columns(
         and not col.confidential
         and col.card_cap <= _MAX_DIMENSION_CARD
     ]
+    return _present(names, spec, engine)
+
+
+def ranked_columns(spec: FlowSpec, *, engine: Any | None = None) -> tuple[str, ...]:
+    """Confidential columns a top-N list may still be cut by (a carrier's top clients)."""
+    names = [col.name for col in spec.columns.values() if col.ranked_only]
+    return _present(names, spec, engine)
+
+
+def groupable_columns(
+    tool: ToolSpec, spec: FlowSpec, *, engine: Any | None = None
+) -> tuple[str, ...]:
+    """What `tool` may group by: the dimensions, plus ranked-only columns for top-N tools."""
+    dimensions = dimension_columns(spec, engine=engine)
+    if "top_n" not in tool.options:
+        return dimensions
+    return dimensions + ranked_columns(spec, engine=engine)
+
+
+def _present(names: list[str], spec: FlowSpec, engine: Any | None) -> tuple[str, ...]:
     if engine is not None:
         present = table_columns(engine, spec.primary_table)
         if present:
@@ -345,7 +366,10 @@ def _parameters(
     if "top_n" in tool.options:
         properties["top_n"] = {
             "type": "integer",
-            "description": "How many ranked results to return (default 3).",
+            "description": (
+                "How many ranked results to return, largest first (the N in 'top N'). "
+                "Required when grouping by a client column."
+            ),
         }
     return {"type": "object", "properties": properties, "required": []}
 
@@ -353,14 +377,15 @@ def _parameters(
 def tool_schemas(flow: str, *, engine: Optional[Any] = None) -> List[Dict[str, Any]]:
     """OpenAI-format function schemas for `flow` — what gets bound to the model."""
     spec = flow_spec(flow)
-    dimensions = dimension_columns(spec, engine=engine)
     return [
         {
             "type": "function",
             "function": {
                 "name": tool.name,
                 "description": f"{tool.summary} Use when {tool.use_when}",
-                "parameters": _parameters(tool, spec, dimensions),
+                "parameters": _parameters(
+                    tool, spec, groupable_columns(tool, spec, engine=engine)
+                ),
             },
         }
         for tool in tool_catalog(flow)
