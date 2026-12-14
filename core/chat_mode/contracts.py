@@ -132,6 +132,10 @@ class ResolvedScope:
     period: ResolvedPeriod | None = None
     ambiguous: tuple[OpenMention, ...] = ()
     unmatched: tuple[OpenMention, ...] = ()
+    #: The clarifying questions already answered this turn, by id.
+    settled: tuple[str, ...] = ()
+    #: Names the user chose to skip, so the answer can say they were not applied.
+    skipped: tuple[str, ...] = ()
 
     def values_by_column(self) -> dict[str, list[str]]:
         return {f.column: list(f.values) for f in self.filters}
@@ -161,6 +165,11 @@ class Clarification:
     column: str = ""
     term: str = ""
     allow_free_text: bool = True
+    #: One line on why it matters, and one per option.
+    why: str = ""
+    hints: Mapping[str, str] = field(default_factory=dict)
+    #: option -> what picking it does, as "action:value" (``clarify_answer.EFFECTS``).
+    effects: Mapping[str, str] = field(default_factory=dict)
 
 
 # ── Layers 4 + 5: plan and results ──────────────────────────────────────────
@@ -184,6 +193,8 @@ class ChatPlan:
     steps: tuple[PlanStep, ...] = ()
     needs_second_round: bool = False
     dropped: tuple[str, ...] = ()
+    #: Parts of the question the planner says no calculation covers.
+    unanswered: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -250,9 +261,23 @@ class ChatResult:
     clarification: Clarification | None = None
     understanding: Understanding | None = None
     scope: ResolvedScope | None = None
+    asked: AskedShape | None = None
 
 
 # ── Memory ──────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class AskedShape:
+    """What a turn asked for beyond its scope, so a follow-up can ask for it again."""
+
+    #: The question a run of follow-ups started from.
+    topic: str = ""
+    metric: str = ""
+    wants_list: bool = False
+    mentions_peers: bool = False
+    steps: tuple[PlanStep, ...] = ()
+    two_rounds: bool = False
 
 
 @dataclass(frozen=True)
@@ -260,6 +285,7 @@ class RecentTurn:
     question: str
     answer: str = ""
     scope: ResolvedScope | None = None
+    asked: AskedShape | None = None
 
 
 @dataclass(frozen=True)
@@ -272,6 +298,14 @@ class ChatMemory:
         for turn in reversed(self.recent):
             if turn.scope is not None:
                 return turn.scope
+        return None
+
+    @property
+    def last_asked(self) -> AskedShape | None:
+        """The shape that goes with ``last_scope``."""
+        for turn in reversed(self.recent):
+            if turn.scope is not None:
+                return turn.asked or AskedShape(topic=turn.question)
         return None
 
 

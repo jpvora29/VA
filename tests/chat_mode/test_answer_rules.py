@@ -4,7 +4,6 @@ from core.agents.common.peer_privacy import redactor_for
 from core.analytics.periods import THROUGH_KEY
 from core.analytics.types import AnalyticsFact
 from core.chat_mode.contracts import (
-    AnswerBody,
     ChatPlan,
     PlanStep,
     ResolvedPeriod,
@@ -155,19 +154,16 @@ def test_a_saved_table_preference_turns_two_rows_into_a_table():
 
 def test_figures_from_the_facts_pass_and_invented_ones_fail():
     lines = fact_lines([result(PREMIUM)], "gpr")
-    body = AnswerBody(shape="kpi")
     ok = verify_answer(
         "AIG's premium in Singapore in Jan–Nov 2025 was $12.4M.",
         lines,
         SCOPE,
-        body,
         REDACTOR,
     )
     assert ok.ok
-    bad = verify_answer(
-        "AIG's premium was $15.2M, up 9%.", lines, SCOPE, body, REDACTOR
-    )
-    assert not bad.ok and set(bad.unsupported) == {"15.2"}
+    bad = verify_answer("AIG's premium was $15.2M, up 9%.", lines, SCOPE, REDACTOR)
+    assert not bad.ok
+    assert all(figure in " ".join(bad.problems) for figure in ("$15.2M", "9%"))
 
 
 def test_peer_names_are_scrubbed_from_the_prose():
@@ -180,7 +176,6 @@ def test_peer_names_are_scrubbed_from_the_prose():
         "ZURICH GROUP wrote $5.0M.",
         fact_lines([result(peers)], "gpr"),
         SCOPE,
-        AnswerBody(),
         redactor,
     )
     assert "ZURICH" not in outcome.text

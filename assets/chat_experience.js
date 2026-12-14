@@ -75,7 +75,11 @@
 
     // Everything the assistant can put on the page in reply: an answer, or a
     // clarify card asking one question back. Either ends the working card.
-    var ASSISTANT_TURNS = ".turn-assistant, .clarify-card";
+    // Counted apart: answering a question takes its card away as the answer lands,
+    // so one shared count stayed level and the working card sat under the answer.
+    var ANSWER_TURNS = ".turn-assistant";
+
+    function clarifyCard() { return document.querySelector("#chat-box .clarify-card"); }
 
     function turnCount(selector) {
         var box = $("chat-box");
@@ -168,7 +172,8 @@
             card: wrap.querySelector(".va-work"),
             bubble: wrap.querySelector(".va-pending-user"),
             users: turnCount(".turn-user"),
-            answers: turnCount(ASSISTANT_TURNS),
+            answers: turnCount(ANSWER_TURNS),
+            asked: clarifyCard(),  // the question being answered, not a new one
             t0: performance.now(),
             steps: [],
             started: false,
@@ -218,7 +223,9 @@
     // when the run ended left the reader looking at their own question for
     // as long as the render took.
     function answerArrived() {
-        return !!pending && turnCount(ASSISTANT_TURNS) > pending.answers;
+        if (!pending) { return false; }
+        var card = clarifyCard();
+        return turnCount(ANSWER_TURNS) > pending.answers || (!!card && card !== pending.asked);
     }
 
     function finishPending() {

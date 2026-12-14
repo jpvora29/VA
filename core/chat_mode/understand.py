@@ -15,6 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from core.chat_mode.contracts import ChatMemory, EntityMention, Understanding
+from core.chat_mode.follow_up import describe_shape
 from core.chat_mode.preferences import PREFIX
 from core.llm.predict import Predictor
 from core.llm.signature import InputField, OutputField, Signature
@@ -68,9 +69,13 @@ class UnderstandSignature(Signature):
       (premium, growth, rank) in "gpr" unless survey words are used: metric
       "performance". "Accounts", "clients" and "insureds" are clients: metric
       "premium", wants_list true for "top" clients; they are not names.
-    - clarify_question / clarify_options: only when the MEANING is genuinely unclear
-      and no sensible reading exists. Two to four options. Leave empty otherwise.
-      Never ask about names or dates.
+    - metric on a follow-up that names none ("what about Hong Kong?"): the previous
+      turn's measure, not "premium".
+    - clarify_question / clarify_options: when the question has two readings that would
+      give DIFFERENT figures and neither is clearly meant, or when it contradicts
+      itself ("total premium per client, not split by client"). Two to four options,
+      each a measure or reading this data supports. Leave empty when one reading is
+      the natural one. Never ask about names or dates: those are checked separately.
     - kind: "data_question" for anything answerable from the data; "greeting";
       "help" ("what can you do?"); "set_preference" ("remember my market is
       Singapore", "always show tables"); "clear_preferences" ("forget my
@@ -171,6 +176,7 @@ def describe_recent(memory: ChatMemory) -> str:
         period = scope.period.label if scope and scope.period else ""
         lines.append(
             f"Q: {turn.question} | filters: {json.dumps(filters)} | period: {period}"
+            + (f" | {describe_shape(turn.asked)}" if turn.asked else "")
         )
     return "\n".join(lines)
 

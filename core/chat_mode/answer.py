@@ -19,7 +19,29 @@ from logger import get_logger
 
 logger = get_logger(__name__)
 
-_FACT_LIMIT = 40
+#: Matches the table, so the writer sees every row the reader does.
+_FACT_LIMIT = 60
+_FALLBACK_LIMIT = 6
+#: Dims a templated sentence leaves out: the scope says them, or they are workings.
+_UNNAMED_DIMS = frozenset(
+    {
+        "entity",
+        "carrier",
+        "year",
+        "through",
+        "grain",
+        "peers",
+        "prior_year",
+        "percent",
+        "scope",
+        "position",
+        "coverage",
+        "comparable",
+        "presence",
+        "window",
+        "contribution_pp",
+    }
+)
 
 
 class WriteAnswerSignature(Signature):
@@ -38,6 +60,9 @@ class WriteAnswerSignature(Signature):
       saying what the table below lists (you may name the top item and its figure).
       layout "text": answer directly.
     - Growth: say whether it rose or fell and by how much, with the comparison years.
+    - Put each figure beside the name or year it belongs to, and never use "rose", "fell"
+      or similar unless a growth fact says so.
+    - A part of the question with no fact: leave it out. It is reported separately.
     - If the facts are empty, say plainly that no data matched the filters.
     """
 
@@ -103,7 +128,9 @@ def facts_text(lines: Sequence[FactLine]) -> str:
         {"measure": line.measure, "value": line.value, "for": dict(line.dims)}
         for line in lines[:_FACT_LIMIT]
     ]
-    return json.dumps(items, default=str)
+    text = json.dumps(items, default=str)
+    left = len(lines) - len(items)
+    return f"{text}\n({left} more facts are not listed here.)" if left > 0 else text
 
 
 def fallback_text(
@@ -115,7 +142,23 @@ def fallback_text(
         return f"No data matched these filters for {timeframe}."
     if shape == "table":
         return f"Here are the results for {timeframe}."
-    first = lines[0]
-    sentence = f"{first.measure}: {first.value} ({timeframe})."
-    rest = [f"{line.measure}: {line.value}." for line in lines[1:3]]
-    return " ".join([sentence, *rest])
+    years = {line.dims["year"] for line in lines if line.dims.get("year")}
+    by_measure: dict[str, list[str]] = {}
+    for line in lines[:_FALLBACK_LIMIT]:
+        name = line_name(line, with_year=len(years) > 1)
+        figure = f"{name} {line.value}" if name else line.value
+        by_measure.setdefault(line.measure, []).append(figure)
+    said = [f"{m.removesuffix(' %')}: {', '.join(v)}" for m, v in by_measure.items()]
+    return f"{said[0]} ({timeframe})." + "".join(f" {text}." for text in said[1:])
+
+
+def line_name(line: FactLine, with_year: bool = False) -> str:
+    """What a figure is for, when it is for one slice: "Chubb", "Cyber, 2024"."""
+    named = [
+        str(value)
+        for key, value in line.dims.items()
+        if key not in _UNNAMED_DIMS and value is not None
+    ]
+    if with_year and line.dims.get("year"):
+        named.append(str(line.dims["year"]))
+    return ", ".join(named)

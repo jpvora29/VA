@@ -10,9 +10,11 @@ from dataclasses import asdict
 from typing import Any
 
 from core.chat_mode.contracts import (
+    AskedShape,
     Clarification,
     EntityMention,
     OpenMention,
+    PlanStep,
     ResolvedPeriod,
     ResolvedScope,
     ScopeFilter,
@@ -33,6 +35,8 @@ def scope_from_dict(data: dict[str, Any] | None) -> ResolvedScope | None:
         period=period_from_dict(data.get("period")),
         ambiguous=tuple(_open_mention(m) for m in data.get("ambiguous") or ()),
         unmatched=tuple(_open_mention(m) for m in data.get("unmatched") or ()),
+        settled=tuple(data.get("settled") or ()),
+        skipped=tuple(data.get("skipped") or ()),
     )
 
 
@@ -61,6 +65,16 @@ def clarification_from_dict(data: dict[str, Any] | None) -> Clarification | None
     if not data:
         return None
     return Clarification(**{**data, "options": tuple(data.get("options") or ())})
+
+
+def asked_from_dict(data: dict[str, Any] | None) -> AskedShape | None:
+    if not data:
+        return None
+    return AskedShape(**{**data, "steps": tuple(map(_step, data.get("steps") or ()))})
+
+
+def _step(data: dict[str, Any]) -> PlanStep:
+    return PlanStep(**{**data, "group_by": tuple(data.get("group_by") or ())})
 
 
 def _scope_filter(data: dict[str, Any]) -> ScopeFilter:

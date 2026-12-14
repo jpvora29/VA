@@ -25,13 +25,17 @@ _PERIOD_SOURCE_NOTES = {
 
 
 def describe_scope(
-    scope: ResolvedScope, understanding: Understanding | None
+    scope: ResolvedScope, understanding: Understanding | None, *extra_notes: str
 ) -> Transparency:
     return Transparency(
         filters=filter_lines(scope),
         measure=measure_text(scope, understanding),
         timeframe=scope.period.label if scope.period else "All years in the data",
-        notes=period_notes(scope),
+        notes=(
+            *period_notes(scope),
+            *skipped_notes(scope),
+            *(n for n in extra_notes if n),
+        ),
     )
 
 
@@ -53,6 +57,15 @@ def measure_text(scope: ResolvedScope, understanding: Understanding | None) -> s
     metric = (understanding.metric if understanding else "") or "premium"
     dataset = FLOW_LABELS.get(scope.flow, scope.flow)
     return f"{metric[:1].upper()}{metric[1:]} · {dataset} data"
+
+
+def skipped_notes(scope: ResolvedScope) -> tuple[str, ...]:
+    """A name the user skipped is not in the figures, so the strip says so."""
+    return tuple(
+        f"“{name}” was skipped, so it was not applied as a filter."
+        for name in scope.skipped
+        if name
+    )
 
 
 def period_notes(scope: ResolvedScope) -> tuple[str, ...]:

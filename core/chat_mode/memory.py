@@ -24,6 +24,7 @@ from core.chat_mode.contracts import (
 )
 from core.chat_mode.preferences import PREFIX, pref_key
 from core.chat_mode.serialize import (
+    asked_from_dict,
     clarification_from_dict,
     scope_from_dict,
     to_dict,
@@ -69,6 +70,7 @@ def load_memory(
             question=str(item.get("question") or ""),
             answer=str(item.get("answer") or ""),
             scope=scope_from_dict(item.get("scope")),
+            asked=asked_from_dict(item.get("asked")),
         )
         for item in chat_state.get("recent") or ()
     )
@@ -83,6 +85,7 @@ def remember_turn(
         "question": question,
         "answer": result.text[:_ANSWER_CHARS],
         "scope": to_dict(result.scope) if result.status == "answered" else None,
+        "asked": to_dict(result.asked) if result.status == "answered" else None,
     }
     recent = [*(chat_state.get("recent") or ()), entry][-RECENT_LIMIT:]
     return {**chat_state, "recent": recent, "pending": None}

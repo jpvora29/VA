@@ -80,10 +80,17 @@ _SPECS: Tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         name="compute_rank",
-        summary="Ranks carriers by the measure within each cut, as '#k of N'.",
-        use_when="the question asks where a carrier stands, who leads, or for a top/bottom ordering.",
+        summary=(
+            "Ranks carriers (or, with `rank_by`, the values of any dimension such as "
+            "products or markets) by the measure within each cut, as '#k of N'."
+        ),
+        use_when=(
+            "the question asks where a carrier, product, market or segment stands, "
+            "who leads, or for a ranking."
+        ),
         flows=("gpr", "survey"),
         default_metric={"gpr": "premium", "survey": "score"},
+        options=("rank_by",),
     ),
     ToolSpec(
         name="compute_yoy",
@@ -369,6 +376,16 @@ def _parameters(
             "description": (
                 "How many ranked results to return, largest first (the N in 'top N'). "
                 "Required when grouping by a client column."
+            ),
+        }
+    if "rank_by" in tool.options:
+        properties["rank_by"] = {
+            "type": "string",
+            "enum": list(dimensions),
+            "description": (
+                "What is ranked. Omit to rank carriers. Set it to a dimension column to "
+                "rank that column's values against each other (e.g. the product column "
+                "for 'rank the products'). `group_by` then ranks within each cut."
             ),
         }
     return {"type": "object", "properties": properties, "required": []}

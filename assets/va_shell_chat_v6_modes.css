@@ -83,47 +83,139 @@
 
 /* ── The plain answer card ────────────────────────────────────────────────── */
 
+/* Chat mode is one full-width column: the question, the answer, the clarifying
+   question and the composer share the same two edges. The 840px Analyst column
+   (va_shell_chat_v3/v4) still holds for Analyst mode, and the welcome screen
+   keeps its own centred layout (va_shell_chat_v5_landing). */
+.ask-icg-pane.is-mode-chat .chatbot-area .chat-column:not(:has(#chat-box .welcome-hero)) {
+  --chat-edge: 12px;
+}
+
+.ask-icg-pane.is-mode-chat .chat-column:not(:has(#chat-box .welcome-hero)) #chat-box {
+  padding-left: var(--chat-edge, 12px);
+  padding-right: var(--chat-edge, 12px);
+}
+
+.chatbot-area .turn-assistant:has(> .chat-plain),
+.ask-icg-pane.is-mode-chat .chatbot-area .turn-user,
+.ask-icg-pane.is-mode-chat .chatbot-area .clarify-card.clarify-v2 {
+  width: 100%;
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.ask-icg-pane.is-mode-chat .chat-column:not(:has(#chat-box .welcome-hero)) .input-area {
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: var(--chat-edge, 12px);
+  padding-right: var(--chat-edge, 12px);
+}
+
+.ask-icg-pane.is-mode-chat .chat-column:not(:has(#chat-box .welcome-hero)) .type-area {
+  max-width: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* The conversation ends cleanly above the composer: the 28px fade used to dim the
+   table row resting there, so the row read as if it ran under the box. */
+.ask-icg-pane.is-mode-chat .chat-column:not(:has(#chat-box .welcome-hero)) .chat-viewport {
+  -webkit-mask-image: none;
+  mask-image: none;
+  scrollbar-gutter: stable;
+}
+
+@media (min-width: 900px) {
+  /* Past the conversation's own 10px scrollbar, so both right edges line up. */
+  .ask-icg-pane.is-mode-chat .chat-column:not(:has(#chat-box .welcome-hero)) .input-area {
+    padding-right: calc(var(--chat-edge, 12px) + 10px);
+  }
+
+  /* The hints take one line, which gives the answer the other one. */
+  .ask-icg-pane.is-mode-chat .chat-column:not(:has(#chat-box .welcome-hero)) .composer-hints {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    justify-content: stretch;
+  }
+
+  .ask-icg-pane.is-mode-chat .chat-column:not(:has(#chat-box .welcome-hero)) .composer-hints > .composer-hints-note {
+    grid-column: 3;
+    grid-row: 1;
+    text-align: right;
+  }
+}
+
 .chat-plain {
-  max-width: 72ch;
-  padding: 2px 0 4px;
+  width: 100%;
+  max-width: none;
+  margin-top: 6px;
+  padding: 18px 22px 12px;
+  border: 1px solid var(--va-border-soft);
+  border-radius: 18px;
+  background: var(--va-surface-0);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--va-navy) 6%, transparent),
+    0 8px 24px -12px color-mix(in srgb, var(--va-navy) 18%, transparent);
 }
 
 .chat-plain-text p {
-  margin: 0 0 6px;
+  max-width: none;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
   color: var(--va-ink-900);
-  font: 400 15px/1.55 var(--va-font);
+  font: 450 15.5px/1.6 var(--va-font);
+  letter-spacing: -0.005em;
+}
+
+.chat-plain-text p:last-child {
+  margin-bottom: 0;
 }
 
 /* ── KPI tiles: the main figure, then any side figures (rank) ─────────────── */
 
 .chat-kpis {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 2px 0 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 2px 0 14px;
 }
 
 .chat-kpi {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  min-width: 150px;
-  padding: 12px 16px;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px 18px;
+  overflow: hidden;
   border: 1px solid var(--va-border-soft);
-  border-radius: var(--va-radius-lg);
-  background: var(--va-surface-0);
-  box-shadow: var(--va-shadow-sm);
+  border-radius: 14px;
+  background: var(--va-surface-1);
 }
 
 .chat-kpi.is-main {
-  min-width: 220px;
-  padding: 14px 18px;
-  border-color: color-mix(in srgb, var(--va-blue) 22%, var(--va-border-soft));
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--va-blue-soft) 45%, var(--va-surface-0)),
-    var(--va-surface-0) 70%
-  );
+  border-color: color-mix(in srgb, var(--va-blue) 26%, var(--va-border-soft));
+  background:
+    radial-gradient(
+      120% 140% at 100% 0%,
+      color-mix(in srgb, var(--va-cyan) 14%, transparent),
+      transparent 55%
+    ),
+    linear-gradient(
+      160deg,
+      color-mix(in srgb, var(--va-blue-soft) 70%, var(--va-surface-0)),
+      var(--va-surface-0) 75%
+    );
+}
+
+/* The accent rule down the main figure's edge. */
+.chat-kpi.is-main::before {
+  content: "";
+  position: absolute;
+  inset: 12px auto 12px 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--va-grad-cta, var(--va-blue));
 }
 
 .chat-kpi-label {
@@ -139,8 +231,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+.chat-kpi-of {
+  margin-left: 0.25em;
+  color: var(--va-ink-500);
+  font-size: 0.6em;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
 .chat-kpi.is-main .chat-kpi-value {
-  font-size: 30px;
+  font-size: 32px;
+  letter-spacing: -0.02em;
 }
 
 .chat-kpi-delta {
@@ -170,23 +271,30 @@
   background: var(--va-surface-1);
 }
 
-/* ── The table: sticky header, figures right-aligned, top-N rows numbered ─── */
+/* ── The table: the card's full width, figures right-aligned, top-N numbered ──
+   It shows every row in place. Only a long one scrolls inside its frame, under a
+   solid header; only a wide one scrolls sideways, with the names held in view. */
 
 .chat-table-wrap {
-  max-height: 440px;
-  margin: 8px 0 6px;
-  overflow: auto;
+  width: 100%;
+  margin: 14px 0 6px;
+  overflow-x: auto;
+  overflow-y: visible;
   border: 1px solid var(--va-border-soft);
-  border-radius: var(--va-radius-md);
+  border-radius: 14px;
   background: var(--va-surface-0);
-  box-shadow: var(--va-shadow-sm);
+}
+
+.chat-table-wrap.is-long {
+  max-height: min(68vh, 720px);
+  overflow-y: auto;
 }
 
 .chat-table {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font: 400 13.5px/1.4 var(--va-font);
+  font: 400 14px/1.45 var(--va-font);
   font-variant-numeric: tabular-nums;
 }
 
@@ -194,33 +302,103 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--va-border-mid);
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--va-border-soft);
   background: var(--va-surface-1);
   color: var(--va-ink-500);
   font: 600 11.5px/1.3 var(--va-font);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   text-align: left;
   text-transform: uppercase;
   white-space: nowrap;
 }
 
 .chat-table td {
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--va-border-soft);
+  padding: 12px 18px;
+  border-bottom: 1px solid color-mix(in srgb, var(--va-border-soft) 70%, transparent);
   color: var(--va-ink-900);
+  transition: background var(--va-transition-fast, 120ms) ease;
 }
 
 .chat-table tbody tr:last-child td {
   border-bottom: 0;
 }
 
-.chat-table tbody tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--va-surface-1) 55%, transparent);
+.chat-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--va-blue-soft) 45%, transparent);
 }
 
-.chat-table tbody tr:hover td {
-  background: color-mix(in srgb, var(--va-blue-soft) 40%, transparent);
+/* A money column draws each row's share of the largest value beside the figure.
+   The bar takes whatever width the other columns leave, so names and figures stay
+   at the two edges with no empty gap between them. */
+.chat-table .chat-th-bar,
+.chat-table .chat-td-bar {
+  width: 60%;
+}
+
+.is-wide .chat-th-bar,
+.is-wide .chat-td-bar {
+  width: auto;
+}
+
+.chat-bar-cell {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 150px;
+}
+
+.chat-bar-value {
+  flex: 0 0 auto;
+  min-width: 64px;
+}
+
+.chat-bar {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 48px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--va-radius-pill);
+  background: var(--va-surface-2);
+}
+
+.chat-bar-fill {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--va-cyan), var(--va-blue));
+}
+
+/* '#2 of 12' as a badge; the leader's badge is filled. */
+.chat-rank-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--va-border-soft);
+  border-radius: var(--va-radius-pill);
+  background: var(--va-surface-1);
+}
+
+.chat-rank-pos {
+  color: var(--va-ink-900);
+  font: 700 13px/1.2 var(--va-font);
+}
+
+.chat-rank-of {
+  color: var(--va-ink-500);
+  font: 500 12px/1.2 var(--va-font);
+}
+
+.chat-rank-pill.is-top {
+  border-color: color-mix(in srgb, var(--va-blue) 30%, transparent);
+  background: color-mix(in srgb, var(--va-blue) 12%, var(--va-surface-0));
+}
+
+.chat-rank-pill.is-top .chat-rank-pos {
+  color: var(--va-blue);
 }
 
 /* A figure column's header lines up with its figures. */
@@ -229,7 +407,42 @@
 }
 
 .chat-table td.chat-td-name {
+  min-width: 130px;
   font-weight: 500;
+  overflow-wrap: break-word;
+}
+
+/* A wide table scrolls sideways; its first name column stays put. */
+.chat-table-wrap.is-wide td.chat-td-name {
+  min-width: 190px;
+}
+
+.is-wide .chat-th-rank,
+.is-wide .chat-td-rank,
+.is-wide .chat-th-name:first-child,
+.is-wide .chat-td-name:first-child,
+.is-wide .chat-th-rank + .chat-th-name,
+.is-wide .chat-td-rank + .chat-td-name {
+  position: sticky;
+  left: 0;
+  background: var(--va-surface-0);
+}
+
+.is-wide .chat-th-rank + .chat-th-name,
+.is-wide .chat-td-rank + .chat-td-name {
+  left: 58px;
+}
+
+.is-wide .chat-th-rank,
+.is-wide .chat-th-name:first-child,
+.is-wide .chat-th-rank + .chat-th-name {
+  z-index: 2;
+  background: var(--va-surface-1);
+}
+
+.is-wide .chat-td-name:first-child,
+.is-wide .chat-td-rank + .chat-td-name {
+  box-shadow: 1px 0 0 var(--va-border-soft);
 }
 
 .chat-table td.chat-td-num {
@@ -248,7 +461,9 @@
 
 .chat-table th.chat-th-rank,
 .chat-table td.chat-td-rank {
-  width: 44px;
+  width: 58px;
+  min-width: 58px;
+  padding-right: 0;
   text-align: center;
 }
 
@@ -279,8 +494,10 @@
 .chat-scope {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0 0 12px;
+  gap: 8px;
+  margin: 0 -22px 16px;
+  padding: 0 22px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--va-border-soft) 80%, transparent);
 }
 
 .chat-pills {
@@ -368,20 +585,97 @@
 .chat-plain-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 4px;
+  margin-top: 8px;
   color: var(--va-ink-400);
 }
 
 .chat-plain-copy {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   cursor: pointer;
+  transition:
+    background var(--va-transition-fast, 120ms) ease,
+    color var(--va-transition-fast, 120ms) ease;
+}
+
+.chat-plain-copy:hover {
+  background: var(--va-surface-1);
+  color: var(--va-ink-700);
+}
+
+/* ── The clarifying question ─────────────────────────────────────────────────
+   Full width like the answer it leads to. Short choices sit side by side instead
+   of one long list, so the whole question is visible at once. */
+.ask-icg-pane.is-mode-chat .clarify-v2 .clarify-option-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.ask-icg-pane.is-mode-chat .clarify-v2 .clarify-option-text {
+  min-width: 0;
+}
+
+.ask-icg-pane.is-mode-chat .clarify-v2 .clarify-option-label {
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 640px) {
+  .ask-icg-pane.is-mode-chat .chatbot-area .chat-column:not(:has(#chat-box .welcome-hero)) {
+    --chat-edge: 4px;
+  }
+
+  .chat-bar-cell {
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .chat-bar {
+    min-width: 20px;
+  }
+
+  .chat-bar-value {
+    min-width: 0;
+  }
+
+  .chat-table td.chat-td-name {
+    min-width: 88px;
+  }
+
   .chat-mode-hint {
     display: none;
   }
 
   .chat-chip {
     white-space: normal;
+  }
+
+  .chat-plain {
+    padding: 14px 14px 10px;
+    border-radius: 14px;
+  }
+
+  .chat-scope {
+    margin: 0 -14px 12px;
+    padding: 0 14px 12px;
+  }
+
+  .chat-table th,
+  .chat-table td {
+    padding: 10px 8px;
+  }
+
+  .chat-table th.chat-th-rank,
+  .chat-table td.chat-td-rank {
+    width: 36px;
+    min-width: 36px;
+  }
+
+  .is-wide .chat-th-rank + .chat-th-name,
+  .is-wide .chat-td-rank + .chat-td-name {
+    left: 36px;
   }
 }

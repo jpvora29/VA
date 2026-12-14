@@ -147,13 +147,21 @@ def compute_breakdown(
 
 
 @_on_frames(P.compute_rank)
-def compute_rank(args: PrimitiveArgs, *, engine: Optional[Any] = None) -> List[AnalyticsFact]:
-    """Rank entities (carriers) by the measure, within each group_by cut."""
+def compute_rank(
+    args: PrimitiveArgs, *, rank_by: str = "", engine: Optional[Any] = None
+) -> List[AnalyticsFact]:
+    """Rank entities by the measure, within each group_by cut.
+
+    ``rank_by`` names what is ranked: carriers by default, or any dimension column
+    ("rank the products"). A cut on the ranked column itself is ignored.
+    """
     spec = flow_spec(args.flow)
+    if rank_by and rank_by not in spec.columns:
+        return []
     eng = resolve_engine(engine)
     column, agg = resolve_measure(spec, args.metric)
-    entity = spec.entity_columns.get("carrier")
-    cuts = _cut_columns(spec, args.group_by)
+    entity = rank_by or spec.entity_columns.get("carrier")
+    cuts = [c for c in _cut_columns(spec, args.group_by) if c != entity]
     params: Dict[str, Any] = {}
     where = where_clause(spec, args.filters, params)
     cut_sel = ", ".join(f'"{c}"' for c in cuts)

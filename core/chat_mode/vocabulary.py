@@ -80,3 +80,48 @@ def kind_label(kind: str) -> str:
 
 def column_label(column: str) -> str:
     return COLUMN_LABELS.get(column, column.replace("_", " ").strip())
+
+
+def kind_of_column(flow: str, column: str) -> str:
+    """The kind of name a column holds, or "" when Chat mode does not filter by it."""
+    for kind, columns in KIND_COLUMNS.get(flow, {}).items():
+        if column in columns:
+            return kind
+    return ""
+
+
+#: Measures people ask for that the dataset has no figure for, and how they say it.
+UNAVAILABLE_MEASURES: dict[str, dict[str, str]] = {
+    "gpr": {
+        "loss ratio": r"\bloss(?:es)? ratios?\b",
+        "combined ratio": r"\bcombined ratios?\b",
+        "claims": r"\bclaims?\b",
+        "commission": r"\b(?:commissions?|brokerage)\b",
+        "profitability": r"\b(?:profits?|profitability|margins?)\b",
+        "retention rate": r"\bretention\b",
+        "a forecast": r"\b(?:forecasts?|projections?|predict\w*)\b",
+        "a budget or target": r"\bbudgets?\b|\b(?:vs\.?|versus|against|our|the|to) targets?\b",
+    },
+}
+
+#: What each calculation gives, in the words an answer would use.
+TOOL_LABELS: dict[str, str] = {
+    "compute_breakdown": "the figure",
+    "compute_rank": "rank",
+    "compute_yoy": "growth",
+    "compute_yoy_to_date": "growth",
+    "compute_period_change": "period change",
+    "compute_period_series": "the trend over time",
+    "compute_aligned_periods": "the like-for-like change",
+    "compute_contribution": "what drove the change",
+    "compute_ttm": "the trailing 12 months",
+    "compute_share_of_wallet": "share of wallet",
+    "compute_share_of_portfolio": "share of portfolio",
+    "compute_peer_average_total": "the peer average",
+    "compute_peer_average": "the peer average",
+    "compute_market_presence": "market presence",
+    "find_whitespace": "whitespace",
+    "find_service_gaps": "service gaps",
+    "compute_nps": "NPS",
+    "compute_attribute_breakdown": "scores by attribute",
+}

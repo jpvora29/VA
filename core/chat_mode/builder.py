@@ -9,41 +9,71 @@ ends the turn early, and the rest of the chain then reads as a no-op. No
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import replace
+
 from core.agents.common.peer_privacy import PeerRedactor, redactor_for
 from core.chat_mode.answer import fallback_text, try_write_answer
 from core.chat_mode.carry_forward import carry_forward
-from core.chat_mode.clarify import apply_answer, decide_clarification
+from core.chat_mode.clarify import decide_clarification
+from core.chat_mode.clarify_answer import apply_answer
 from core.chat_mode.clock import with_period
 from core.chat_mode.contracts import (
     AnswerBody,
+    AskedShape,
     ChatDeps,
     ChatMemory,
     ChatPlan,
     ChatRequest,
     ChatResult,
     Clarification,
+    PlanStep,
     ResolvedScope,
     StepResult,
     Transparency,
     Understanding,
 )
 from core.chat_mode.execute import execute_plan, focus_on_ranked
-from core.chat_mode.figures import answer_facts, fact_lines
+from core.chat_mode.figures import FactLine, answer_facts, fact_lines
+from core.chat_mode.follow_up import (
+    asked_shape,
+    carry_question,
+    lean_on_previous,
+    question_in_context,
+    repeat_plan,
+)
+from core.chat_mode.levels import ScopePart, level_note, scope_has_data, split_levels
 from core.chat_mode.mapping import map_entities
 from core.chat_mode.memory import load_memory
 from core.chat_mode.non_data import reply_to
 from core.chat_mode.planner import propose_plan
+from core.chat_mode.planner_filters import adopt_named_filters, keep_found_filters
 from core.chat_mode.policies import apply_policies
 from core.chat_mode.preferences import apply_preferences
 from core.chat_mode.shape import SHAPE_BUILDERS, choose_shape
 from core.chat_mode.transparency import describe_scope
+from core.chat_mode.unanswered import (
+    asks_only_unavailable,
+    question_text,
+    unanswered_note,
+    unanswered_parts,
+    unused_names_note,
+    worth_trying_analyst,
+)
 from core.chat_mode.understand import understand_question
 from core.chat_mode.verify import verify_answer
+from core.chat_mode.vocabulary import columns_for
+from logger import get_logger
 
+logger = get_logger(__name__)
+
+TRY_ANALYST = "Try asking it in Analyst mode."
 UNSUPPORTED_TEXT = (
     "I can't answer that one in Chat mode yet: none of the signed-off calculations "
-    "covers it. Try asking it in Analyst mode."
+    f"covers it. {TRY_ANALYST}"
 )
+#: One draft and one rewrite, then the templated sentence.
+_WRITE_ATTEMPTS = 2
 
 
 class ChatResultBuilder:
@@ -57,7 +87,10 @@ class ChatResultBuilder:
         self._scope: ResolvedScope | None = None
         self._redactor: PeerRedactor | None = None
         self._plan = ChatPlan()
+        self._parts: tuple[ScopePart, ...] = ()
+        self._proposed: tuple[PlanStep, ...] = ()
         self._results: tuple[StepResult, ...] = ()
+        self._no_data = False
         self._status = "answered"
         self._text = ""
         self._body = AnswerBody()
@@ -90,12 +123,13 @@ class ChatResultBuilder:
 
     def add_understanding(self) -> ChatResultBuilder:
         self._deps.on_step("chat_understand")
-        self._understanding = understand_question(
+        understanding = understand_question(
             self._request.question,
             self._memory,
             self._deps.today(),
             client=self._deps.understand_client,
         )
+        self._understanding = lean_on_previous(understanding, self._memory)
         return self
 
     def add_non_data_reply(self) -> ChatResultBuilder:
@@ -111,14 +145,21 @@ class ChatResultBuilder:
         if self._stopped or self._understanding is None:
             return self
         self._deps.on_step("chat_match")
-        understanding = self._understanding
+        understanding = carry_question(self._understanding, self._memory.last_asked)
+        self._understanding = understanding
         scope = map_entities(understanding, self._deps.matcher, self._deps.values)
         scope = carry_forward(self._memory.last_scope, scope, understanding)
         scope = apply_preferences(scope, self._memory.prefs, understanding)
-        self._scope = with_period(
-            scope, understanding, self._deps.today(), self._deps.coverage(scope.flow)
-        )
+        self._scope = self._dated(scope)
         return self
+
+    def _dated(self, scope: ResolvedScope) -> ResolvedScope:
+        return with_period(
+            scope,
+            self._understanding,
+            self._deps.today(),
+            self._deps.coverage(scope.flow),
+        )
 
     # ── HITL ────────────────────────────────────────────────────────────────
 
@@ -127,16 +168,21 @@ class ChatResultBuilder:
     ) -> ChatResultBuilder:
         if self._stopped or self._understanding is None or self._scope is None:
             return self
-        self._understanding, self._scope = apply_answer(
+        self._understanding, scope = apply_answer(
             clarification, answer, self._understanding, self._scope, self._deps.matcher
         )
+        self._scope = self._dated(scope)  # an answer about dates clears the period
         return self
 
     def add_clarification(self) -> ChatResultBuilder:
         if self._stopped or self._understanding is None or self._scope is None:
             return self
+        text = question_text(self._understanding)
         question = decide_clarification(
-            self._understanding, self._scope, self._deps.values
+            self._understanding,
+            self._scope,
+            self._deps.values,
+            lambda scope: scope_has_data(scope, text, self._deps.engine),
         )
         if question is not None:
             self._stopped = ChatResult(
@@ -154,18 +200,37 @@ class ChatResultBuilder:
         if self._stopped or self._understanding is None or self._scope is None:
             return self
         self._deps.on_step("chat_plan")
-        self._redactor = redactor_for(self._scope.flow, self._scope.values_by_column())
-        plan = propose_plan(
-            self._understanding,
-            self._scope,
-            client=self._deps.planner_client,
-            engine=self._deps.engine,
+        previous = self._memory.last_asked
+        plan = repeat_plan(self._understanding, self._scope, previous)
+        if plan is not None:  # the same calculations again, so the same layout too
+            self._understanding = replace(
+                self._understanding, wants_list=previous.wants_list
+            )
+        else:
+            plan = propose_plan(
+                self._understanding,
+                self._scope,
+                client=self._deps.planner_client,
+                engine=self._deps.engine,
+                previous=previous,
+            )
+        if asks_only_unavailable(self._understanding):
+            plan = replace(plan, steps=())
+        question = question_text(self._understanding)
+        plan, self._scope = adopt_named_filters(
+            plan, self._scope, question, self._deps.matcher
         )
+        self._parts = split_levels(self._scope, question, self._deps.engine)
+        self._redactor = redactor_for(self._scope.flow, self._scope.values_by_column())
+        self._proposed = plan.steps
         self._plan = apply_policies(plan, self._understanding, self._scope)
+        self._no_data = not scope_has_data(self._scope, question, self._deps.engine)
+        if self._no_data:
+            return self
         self._deps.on_step("chat_fetch")
         results = execute_plan(
             self._plan,
-            self._scope,
+            self._parts,
             engine=self._deps.engine,
             matcher=self._deps.matcher,
             redactor=self._redactor,
@@ -186,6 +251,10 @@ class ChatResultBuilder:
             client=self._deps.planner_client,
             engine=self._deps.engine,
         )
+        plan = keep_found_filters(
+            plan, self._scope, question_text(self._understanding), self._results
+        )
+        self._proposed = (*self._proposed, *plan.steps)
         plan = apply_policies(
             plan,
             self._understanding,
@@ -194,12 +263,15 @@ class ChatResultBuilder:
         )
         more = execute_plan(
             plan,
-            self._scope,
+            self._parts,
             engine=self._deps.engine,
             matcher=self._deps.matcher,
             redactor=self._redactor,
         )
         self._results = focus_on_ranked((*self._results, *more), self._redactor)
+        self._plan = replace(
+            self._plan, unanswered=(*self._plan.unanswered, *plan.unanswered)
+        )
         return self
 
     # ── The answer ──────────────────────────────────────────────────────────
@@ -207,45 +279,95 @@ class ChatResultBuilder:
     def add_answer(self) -> ChatResultBuilder:
         if self._stopped or self._scope is None or self._redactor is None:
             return self
+        if self._no_data and self._plan.steps:  # a sum over no rows would read "$0"
+            self._text = fallback_text((), self._scope, "text")
+            return self
         if not self._plan.steps or all(r.rejected for r in self._results):
             self._status, self._text = "unsupported", UNSUPPORTED_TEXT
             return self
-        scope, lines = self._scope, fact_lines(self._results, self._scope.flow)
+        lines = fact_lines(self._results, self._scope.flow)
         if not lines:
-            self._text = fallback_text(lines, scope, "text")
+            self._text = fallback_text(lines, self._scope, "text")
             return self
         self._deps.on_step("chat_write")
         shape = choose_shape(
-            self._results, self._understanding, self._memory.prefs, scope.flow
+            self._results, self._understanding, self._memory.prefs, self._scope.flow
         )
-        self._body = SHAPE_BUILDERS[shape](self._results, scope.flow, self._redactor)
-        question, client = self._request.question, self._deps.writer_client
-        draft = try_write_answer(
-            question, lines, scope, self._body.shape, client=client
+        self._body = SHAPE_BUILDERS[shape](
+            self._results, self._scope.flow, self._redactor
         )
-        outcome = verify_answer(draft, lines, scope, self._body, self._redactor)
-        if not outcome.ok and draft:
-            correction = f"These figures are not in the facts: {', '.join(outcome.unsupported)}. Use only the given figures."
+        self._text = self._checked_text(lines)
+        return self
+
+    def add_unanswered_parts(self) -> ChatResultBuilder:
+        """Say which part of the question got no figure, after the part that did."""
+        if self._stopped or self._understanding is None:
+            return self
+        parts = unanswered_parts(
+            self._understanding, self._proposed, self._plan, self._results
+        )
+        note = unanswered_note(parts)
+        if note and self._status == "answered":
+            self._text = f"{self._text} {note}".strip()
+        elif note:
+            analyst = worth_trying_analyst(self._understanding, parts)
+            self._text = f"{note} {TRY_ANALYST}" if analyst else note
+        return self
+
+    def _checked_text(self, lines: Sequence[FactLine]) -> str:
+        """The written answer, once every claim in it agrees with the facts.
+
+        A draft that fails is written once more with what was wrong; a second failure
+        shows the templated sentence, which is built from the facts themselves.
+        """
+        correction = ""
+        for _attempt in range(_WRITE_ATTEMPTS):
             draft = try_write_answer(
-                question,
+                question_in_context(self._request.question, self._asked()),
                 lines,
-                scope,
+                self._scope,
                 self._body.shape,
                 correction=correction,
-                client=client,
+                client=self._deps.writer_client,
             )
-            outcome = verify_answer(draft, lines, scope, self._body, self._redactor)
-        self._text = (
-            outcome.text
-            if outcome.ok
-            else fallback_text(lines, scope, self._body.shape)
+            if not draft:
+                break
+            outcome = verify_answer(
+                draft, lines, self._scope, self._redactor, self._known_names()
+            )
+            if outcome.ok:
+                return outcome.text
+            logger.info("Chat answer rejected: %s", "; ".join(outcome.problems))
+            correction = (
+                f"The last draft was wrong: {'; '.join(outcome.problems)}. "
+                "Write it again using only the facts."
+            )
+        return fallback_text(lines, self._scope, self._body.shape)
+
+    def _asked(self) -> AskedShape:
+        """This turn's question as the next one may lean on it."""
+        return asked_shape(
+            self._understanding,
+            self._plan.steps,
+            self._plan.needs_second_round,
+            self._memory.last_asked,
         )
-        return self
+
+    def _known_names(self) -> dict[str, list[str]]:
+        """Every stored carrier and market, so one the answer does not cover is caught."""
+        flow = self._scope.flow
+        found = [c for kind in ("carrier", "country") for c in columns_for(flow, kind)]
+        return {column: self._deps.values(flow, column) for column in found}
 
     def add_transparency(self) -> ChatResultBuilder:
         if self._stopped or self._scope is None:
             return self
-        self._transparency = describe_scope(self._scope, self._understanding)
+        self._transparency = describe_scope(
+            self._scope,
+            self._understanding,
+            level_note(self._parts),
+            unused_names_note(self._understanding),
+        )
         return self
 
     def build(self) -> ChatResult:
@@ -258,4 +380,5 @@ class ChatResultBuilder:
             transparency=self._transparency,
             understanding=self._understanding,
             scope=self._scope,
+            asked=self._asked() if self._understanding else None,
         )

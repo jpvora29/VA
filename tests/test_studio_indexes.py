@@ -17,9 +17,13 @@ from studio.indexes import (
     IndexSpec,
     auto_index_enabled,
     ensure_indexes,
+    ensure_picker_indexes,
     existing_indexes,
     index_plan,
+    missing_index_names,
     missing_indexes,
+    missing_picker_indexes,
+    picker_index_plan,
 )
 
 
@@ -195,3 +199,65 @@ def test_create_sql_quotes_identifiers():
     assert spec.create_sql() == (
         'CREATE INDEX IF NOT EXISTS "ix_x" ON "GPR" ("Country", "NPS Score")'
     )
+
+
+# ── the Carrier name picker ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+def engine_with_names(tmp_path):
+    """The same book with the entities each group writes through."""
+    eng = create_engine(f"sqlite:///{tmp_path / 'names.db'}")
+    with eng.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE GPR (Country TEXT, Carrier_Group TEXT, Carrier_Name TEXT, "
+            "Product_Line TEXT, Client_Segment TEXT, Year INTEGER, Premium REAL)"
+        ))
+        for country, group, product, segment, year, premium in ROWS * 50:
+            conn.execute(
+                text("INSERT INTO GPR VALUES (:co, :cg, :cn, :pl, :cs, :yr, :pr)"),
+                {
+                    "co": country, "cg": group, "cn": f"{group} {country}", "pl": product,
+                    "cs": segment, "yr": year, "pr": premium,
+                },
+            )
+    return eng
+
+
+def test_the_carrier_name_list_searches_its_index(engine_with_names, monkeypatch):
+    """The real lookup, not a copy of it: a change to how it compares text must fail here."""
+    from sqlalchemy import event
+
+    from studio import data
+
+    ensure_indexes("gpr", engine_with_names)
+    assert ensure_picker_indexes("gpr", engine_with_names)
+
+    issued = []
+    monkeypatch.setattr(data, "get_engine", lambda: engine_with_names)
+    event.listen(
+        engine_with_names, "before_cursor_execute",
+        lambda conn, cur, sql, params, ctx, many: issued.append((sql, params)),
+    )
+    where = (("Carrier_Group", ("Zurich",)), ("Country", ("Singapore",)), ("Year", (2024,)))
+    names = data._distinct_where.__wrapped__("GPR", "Carrier_Name", where)
+    assert names == ("Zurich Singapore",)
+
+    sql, params = issued[0]
+    with engine_with_names.connect() as conn:
+        steps = conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()
+    plan = " ".join(str(step[-1]) for step in steps)
+    assert "SEARCH GPR USING COVERING INDEX ix_studio_gpr_carrier_country_year_name" in plan
+
+
+def test_a_runs_working_book_is_not_slowed_by_the_picker_index(engine_with_names):
+    ensure_indexes("gpr", engine_with_names)
+    missing = [spec.name for spec in missing_picker_indexes("gpr", engine_with_names)]
+    assert missing == ["ix_studio_gpr_carrier_country_year_name"]
+    # ...but a warehouse about to be published is told it lacks one.
+    assert missing_index_names(("gpr",), engine_with_names) == missing
+
+
+def test_a_book_without_carrier_names_is_not_missing_the_picker_index(engine):
+    assert missing_picker_indexes("gpr", engine) == ()
+    assert picker_index_plan("survey") == ()

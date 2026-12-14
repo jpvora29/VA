@@ -13,12 +13,13 @@ from core.chat_mode.contracts import (
 )
 from ui.chat_mode_callbacks import conversation_mode
 from ui.chat_mode_turn import (
+    clarify_message,
     commit_chat_mode_turn,
     result_payload,
     resume_answer_of,
     turn_question,
 )
-from ui.components.chat_mode import plain_answer
+from ui.components.chat_mode import money_value, plain_answer, table_size
 from ui.components.chatbot import clarify_card, clarify_questions_of
 
 
@@ -132,6 +133,8 @@ def test_a_performance_answer_shows_side_tiles_beside_the_main_figure():
     tiles = plain_answer(message).children[1].children[1].children[0].children
     assert [t.className for t in tiles] == ["chat-kpi is-main", "chat-kpi"]
     assert "#3 of 12" in text_of(tiles[1]) and "+7% YoY growth" in text_of(tiles[0])
+    rank_value = tiles[1].children[1].children
+    assert rank_value[0] == "#3" and rank_value[1].className == "chat-kpi-of"
 
 
 def test_a_top_n_table_numbers_its_rows_and_colours_growth():
@@ -156,9 +159,46 @@ def test_a_top_n_table_numbers_its_rows_and_colours_growth():
     first, second = rows[0].children, rows[1].children
     assert first[0].children.children == "1"
     assert first[1].className == "chat-td-name"
-    assert first[2].className == "chat-td-num"
+    assert first[2].className == "chat-td-num chat-td-bar"
     assert first[3].className == "chat-td-num is-up"
     assert second[3].className == "chat-td-num is-down"
+
+
+def rank_table_rows():
+    body = AnswerBody(
+        shape="table",
+        columns=("Product", "Premium", "Rank"),
+        rows=(
+            {"Product": "Property", "Premium": "$13.1M", "Rank": "#1 of 4"},
+            {"Product": "Cyber", "Premium": "$3.0M", "Rank": "#4 of 4"},
+        ),
+    )
+    message = {"content": "x", "chat_body": asdict(body)}
+    table = plain_answer(message).children[1].children[1].children[1].children
+    return [row.children for row in table.children[1].children]
+
+
+def test_a_rank_cell_is_a_badge_and_the_leader_is_highlighted():
+    first, last = rank_table_rows()
+    leader, trailer = first[2].children, last[2].children
+    assert first[2].className == "chat-td-num chat-td-rankcell"
+    assert leader.className == "chat-rank-pill is-top"
+    assert [part.children for part in leader.children] == ["#1", "of 4"]
+    assert trailer.className == "chat-rank-pill"
+
+
+def test_the_money_column_draws_each_rows_share_of_the_largest():
+    first, last = rank_table_rows()
+    widths = [
+        row[1].children.children[0].children.style["width"] for row in (first, last)
+    ]
+    assert widths == ["100%", "23%"]
+
+
+def test_money_values_read_their_scale():
+    assert money_value("$5.6M") == 5_600_000
+    assert money_value("$1.2B") == 1_200_000_000
+    assert money_value("+7%") is None and money_value("Property") is None
 
 
 def test_a_resume_answers_the_pending_question():
@@ -172,3 +212,25 @@ def test_a_resume_answers_the_pending_question():
 def test_conversations_saved_before_modes_are_analyst():
     assert conversation_mode({"messages": [{}]}) == "analyst"
     assert conversation_mode({"mode": "chat"}) == "chat"
+
+
+def test_the_question_card_says_why_and_what_each_choice_means():
+    clarification = Clarification(
+        qid="measure:share",
+        question="Which share do you mean?",
+        options=("Share of wallet", "Share of portfolio"),
+        kind="meaning",
+        why="Each one gives a different answer.",
+        hints={"Share of wallet": "Its part of all the premium Marsh places here"},
+        effects={"Share of wallet": "metric:share of wallet"},
+    )
+    card = text_of(clarify_card(clarify_message(asdict(clarification))["payload"]))
+    assert "Which measure?" in card and "Each one gives a different answer." in card
+    assert "Its part of all the premium Marsh places here" in card
+
+
+def test_only_a_wide_or_long_table_scrolls_inside_its_frame():
+    short = [{"Product": "Cyber", "Premium": "$1.0M"}]
+    assert table_size(["Product", "Premium"], short) == ""
+    assert table_size([f"c{i}" for i in range(6)], short) == "is-wide"
+    assert table_size(["Product", "Premium"], short * 16) == "is-long"

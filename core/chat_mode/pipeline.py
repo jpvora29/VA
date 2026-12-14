@@ -27,6 +27,7 @@ def answer_chat_question(request: ChatRequest, deps: ChatDeps) -> ChatResult:
         .add_results()  # layers 4 + 5: plan, policies, run the tools
         .add_second_round_results()  # only when part two needs part one's numbers
         .add_answer()  # shape, write, verify
+        .add_unanswered_parts()  # name any part that got no figure
         .add_transparency()  # filters + timeframe, always
         .build()
     )
@@ -48,6 +49,7 @@ def resume_after_clarification(
         .add_results()
         .add_second_round_results()
         .add_answer()
+        .add_unanswered_parts()
         .add_transparency()
         .build()
     )

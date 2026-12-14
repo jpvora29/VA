@@ -62,7 +62,8 @@ def read_question(question: str) -> dict[str, Any]:
     ]
     years = re.findall(r"\b20\d{2}\b", q)
     time_phrase = " ".join(years) or next(
-        (p for p in ("this year", "last year", "this quarter") if p in q), ""
+        (p for p in ("this year", "last year", "this quarter", "recently") if p in q),
+        "",
     )
     return understanding(
         entities=entities,
@@ -75,6 +76,7 @@ def read_question(question: str) -> dict[str, Any]:
         wants_list=bool(re.search(r"\btop\b|\bby product\b|\blist\b|\btable\b", q)),
         is_follow_up=q.startswith(("what about", "and ", "how about")),
         mentions_peers="peer" in q,
+        mentions_own_carrier=bool(re.search(r"\b(?:we|our|my)\b", q)),
     )
 
 
@@ -87,6 +89,16 @@ def plan_for(question: str) -> list[dict[str, Any]]:
                 "metric": "premium",
                 "group_by": ["CLIENT_NAME"],
                 "top_n": 5,
+            }
+        ]
+    top_products = re.search(r"top (\d+) products", q)
+    if top_products:
+        return [
+            {
+                "name": "compute_breakdown",
+                "metric": "premium",
+                "group_by": ["Product_Line"],
+                "top_n": int(top_products.group(1)),
             }
         ]
     if "top" in q:

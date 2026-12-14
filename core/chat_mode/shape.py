@@ -45,7 +45,11 @@ _DELTA_KINDS = {columns.SIGNED_PERCENT}
 #: carrier a rank is for.
 _SCOPE_DIMS = frozenset({"year", "through", "grain", "entity"})
 _HELPER_DIMS = frozenset({"through", "grain"})
-_PERIOD_DIMS = frozenset({"year", "Year", "Survey_Year", "quarter", "month", "period"})
+#: Context columns that are noise when every row says the same thing: the period,
+#: and the one carrier a per-product rank is for (the filter pills name both).
+_CONSTANT_DIMS = frozenset(
+    {"year", "Year", "Survey_Year", "quarter", "month", "period", "entity"}
+)
 
 
 def choose_shape(
@@ -119,16 +123,17 @@ def build_table(
 ) -> AnswerBody:
     facts = answer_facts(results)
     kinds = kinds_for(flow, facts)
-    rendered = {fact_column(f): f.rendered for f in facts if f.rendered}
-    rows = redactor.rows(facts_to_rows(facts))[:_TABLE_ROW_LIMIT]
+    raw_rows = facts_to_rows(facts)[:_TABLE_ROW_LIMIT]
+    rendered = [rendered_cells(row, facts) for row in raw_rows]
+    rows = redactor.rows(raw_rows)
     keys = without_constant_context(visible_columns(rows), rows)
     headers = tuple(header_for(key, kinds) for key in keys)
     table = tuple(
         {
-            header: cell_text(row.get(key), kinds.get(key, ""), rendered.get(key, ""))
+            header: cell_text(row.get(key), kinds.get(key, ""), texts.get(key, ""))
             for key, header in zip(keys, headers)
         }
-        for row in rows
+        for row, texts in zip(rows, rendered)
     )
     ranked = any(r.step.options.get("top_n") for r in results if r.facts)
     return AnswerBody(shape="table", columns=headers, rows=table, ranked=ranked)
@@ -176,8 +181,24 @@ def without_constant_context(
         k
         for k in keys
         if k not in _HELPER_DIMS
-        and not (k in _PERIOD_DIMS and len({str(r.get(k)) for r in rows}) == 1)
+        and not (k in _CONSTANT_DIMS and len({str(r.get(k)) for r in rows}) == 1)
     )
+
+
+def rendered_cells(row: Mapping[str, Any], facts: Sequence[Any]) -> dict[str, str]:
+    """Each figure's own rendering for THIS row ("#3 of 9" differs row to row).
+
+    A fact belongs to the row when every dim it carries that the row also has
+    agrees, which is how ``facts_to_rows`` folded it there.
+    """
+    texts: dict[str, str] = {}
+    for fact in facts:
+        if not fact.rendered:
+            continue
+        dims = dict(fact.dims or {})
+        if all(str(row.get(k)) == str(v) for k, v in dims.items() if k in row):
+            texts[fact_column(fact)] = fact.rendered
+    return texts
 
 
 def header_for(key: str, kinds: Mapping[str, str]) -> str:

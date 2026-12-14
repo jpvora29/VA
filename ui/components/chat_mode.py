@@ -39,6 +39,9 @@ _FILTER_ICONS = {
 
 #: A cell that is a figure ("$5.6M", "+7%", "12,400", "#2 of 12"): right-aligned.
 _FIGURE = re.compile(r"^(?:[+\-−]?[$€£¥]?[\d.,]+\s?[%KMB]?|#\d+(?: of \d+)?|—)$")
+_RANK = re.compile(r"^#(\d+)(?: of (\d+))?$")
+_MONEY = re.compile(r"^([\-−])?[$€£¥]([\d.,]+)\s?([KMB]?)$", re.IGNORECASE)
+_MONEY_SCALE = {"K": 1e3, "M": 1e6, "B": 1e9}
 
 
 # ── The mode tabs (top of the Ask ICG rail) ────────────────────────────────
@@ -157,34 +160,48 @@ def kpi_tile(kpi: Mapping[str, Any], *, main: bool = False) -> html.Div:
     return html.Div(
         [
             html.Div(kpi.get("label") or "", className="chat-kpi-label"),
-            html.Div(kpi.get("value") or "—", className="chat-kpi-value"),
+            html.Div(
+                kpi_value(str(kpi.get("value") or "—")), className="chat-kpi-value"
+            ),
             delta,
         ],
         className="chat-kpi is-main" if main else "chat-kpi",
     )
 
 
+def kpi_value(value: str) -> Any:
+    """A rank tile reads '#1' large with 'of 3' quiet beside it; other values as-is."""
+    match = _RANK.match(value.strip())
+    if not match or not match.group(2):
+        return value
+    return [
+        f"#{match.group(1)}",
+        html.Span(f"of {match.group(2)}", className="chat-kpi-of"),
+    ]
+
+
 def answer_table(text: str, body: Mapping[str, Any]) -> html.Div:
     columns = list(body.get("columns") or [])
     rows = list(body.get("rows") or [])
     ranked = bool(body.get("ranked"))
+    bars = bar_scale(columns, rows)
     return html.Div(
         [
             dcc.Markdown(text, className="md-block chat-plain-text"),
             html.Div(
                 html.Table(
                     [
-                        table_head(columns, rows, ranked),
+                        table_head(columns, rows, ranked, bars),
                         html.Tbody(
                             [
-                                table_row(row, columns, index, ranked)
+                                table_row(row, columns, index, ranked, bars)
                                 for index, row in enumerate(rows, start=1)
                             ]
                         ),
                     ],
                     className="chat-table",
                 ),
-                className="chat-table-wrap",
+                className=f"chat-table-wrap {table_size(columns, rows)}".strip(),
             ),
             html.Div(
                 f"{len(rows)} row{'s' if len(rows) != 1 else ''}",
@@ -197,17 +214,38 @@ def answer_table(text: str, body: Mapping[str, Any]) -> html.Div:
     )
 
 
+#: Past these, the table keeps its names in view and scrolls inside its own frame.
+_WIDE_FROM_COLUMNS = 6
+_LONG_FROM_ROWS = 16
+
+
+def table_size(columns: Sequence[str], rows: Sequence[Mapping[str, Any]]) -> str:
+    wide = "is-wide" if len(columns) >= _WIDE_FROM_COLUMNS else ""
+    long = "is-long" if len(rows) >= _LONG_FROM_ROWS else ""
+    return " ".join(size for size in (wide, long) if size)
+
+
 def table_head(
-    columns: Sequence[str], rows: Sequence[Mapping[str, Any]], ranked: bool
+    columns: Sequence[str],
+    rows: Sequence[Mapping[str, Any]],
+    ranked: bool,
+    bars: tuple[str, float] | None = None,
 ) -> html.Thead:
     cells = [html.Th("#", className="chat-th-rank")] if ranked else []
     cells += [
-        html.Th(
-            column, className="chat-th-num" if is_figure_column(column, rows) else ""
-        )
-        for column in columns
+        html.Th(column, className=head_class(column, rows, bars)) for column in columns
     ]
     return html.Thead(html.Tr(cells))
+
+
+def head_class(
+    column: str,
+    rows: Sequence[Mapping[str, Any]],
+    bars: tuple[str, float] | None,
+) -> str:
+    if bars and column == bars[0]:
+        return "chat-th-num chat-th-bar"
+    return "chat-th-num" if is_figure_column(column, rows) else "chat-th-name"
 
 
 def is_figure_column(column: str, rows: Sequence[Mapping[str, Any]]) -> bool:
@@ -217,7 +255,11 @@ def is_figure_column(column: str, rows: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def table_row(
-    row: Mapping[str, Any], columns: Sequence[str], index: int, ranked: bool
+    row: Mapping[str, Any],
+    columns: Sequence[str],
+    index: int,
+    ranked: bool,
+    bars: tuple[str, float] | None = None,
 ) -> html.Tr:
     cells = (
         [
@@ -228,17 +270,87 @@ def table_row(
         if ranked
         else []
     )
-    cells += [table_cell(str(row.get(column, "—"))) for column in columns]
+    for column in columns:
+        value = str(row.get(column, "—"))
+        share = bar_share(value, bars) if bars and column == bars[0] else None
+        cells.append(table_cell(value, share))
     return html.Tr(cells)
 
 
-def table_cell(value: str) -> html.Td:
-    if not _FIGURE.match(value.strip()):
+def table_cell(value: str, share: float | None = None) -> html.Td:
+    text = value.strip()
+    if not _FIGURE.match(text):
         return html.Td(value, className="chat-td-name")
+    if _RANK.match(text):
+        return rank_cell(text)
     sign = "is-up" if value.startswith("+") else ""
     if value.startswith(("-", "−")) and value.rstrip().endswith("%"):
         sign = "is-down"
-    return html.Td(value, className=f"chat-td-num {sign}".strip())
+    content: Any = value
+    cell = f"chat-td-num {sign}".strip()
+    if share is not None:
+        cell = f"{cell} chat-td-bar"
+        content = html.Div(
+            [
+                html.Span(
+                    html.Span(
+                        className="chat-bar-fill", style={"width": f"{share:.0%}"}
+                    ),
+                    className="chat-bar",
+                ),
+                html.Span(value, className="chat-bar-value"),
+            ],
+            className="chat-bar-cell",
+        )
+    return html.Td(content, className=cell)
+
+
+def rank_cell(text: str) -> html.Td:
+    """'#2 of 12' as a badge: the position bold, the field size quiet."""
+    match = _RANK.match(text)
+    position, field_size = match.group(1), match.group(2)
+    top = " is-top" if position == "1" else ""
+    return html.Td(
+        html.Span(
+            [
+                html.Span(f"#{position}", className="chat-rank-pos"),
+                html.Span(f"of {field_size}", className="chat-rank-of")
+                if field_size
+                else None,
+            ],
+            className=f"chat-rank-pill{top}",
+        ),
+        className="chat-td-num chat-td-rankcell",
+    )
+
+
+def bar_scale(
+    columns: Sequence[str], rows: Sequence[Mapping[str, Any]]
+) -> tuple[str, float] | None:
+    """The first money column and its largest value, so each row draws a share bar."""
+    if len(rows) < 2:
+        return None
+    for column in columns:
+        values = [money_value(str(row.get(column, ""))) for row in rows]
+        if all(v is not None and v >= 0 for v in values):
+            largest = max(values)
+            return (column, largest) if largest > 0 else None
+    return None
+
+
+def bar_share(value: str, bars: tuple[str, float]) -> float | None:
+    amount = money_value(value)
+    return None if amount is None else min(amount / bars[1], 1.0)
+
+
+def money_value(text: str) -> float | None:
+    """'$5.6M' -> 5_600_000. Only money figures; anything else is None."""
+    match = _MONEY.match(text.strip())
+    if not match:
+        return None
+    number = float(match.group(2).replace(",", ""))
+    scale = _MONEY_SCALE.get(match.group(3).upper(), 1.0)
+    return -number * scale if match.group(1) else number * scale
 
 
 BODY_RENDERERS: dict[str, Callable[[str, Mapping[str, Any]], html.Div]] = {

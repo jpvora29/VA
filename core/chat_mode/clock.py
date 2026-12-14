@@ -56,6 +56,12 @@ class PeriodAsk:
     first_quarter: int = 0
     last_quarter: int = 0
     to_date: bool = False
+    first_month: int = 0
+    last_month: int = 0
+
+    @property
+    def monthly(self) -> bool:
+        return self.first_month > 0
 
     @property
     def quarterly(self) -> bool:
@@ -91,6 +97,48 @@ def _explicit_quarter(text: str, day: date) -> PeriodAsk | None:
         q = int(groups[0])
         year = _full_year(groups[1]) if groups[1] else day.year
     return PeriodAsk((year,), q, q)
+
+
+_MONTH_NAME = (
+    r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+    r"(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\b\.?"
+)
+
+
+def _months(text: str, day: date) -> PeriodAsk | None:
+    """One month or a run of them in one year: "March 2025", "Jan to Mar 2025"."""
+    match = re.search(
+        rf"\b{_MONTH_NAME}(?:\s*(?:20\d{{2}})?\s*(?:-|–|to|through)\s*{_MONTH_NAME})?"
+        r"(?:\s+'?(20\d{2}))?",
+        text,
+    )
+    if not match:
+        return None
+    first = _month_number(match.group(1))
+    last = _month_number(match.group(2)) if match.group(2) else first
+    year = int(match.group(3)) if match.group(3) else day.year
+    return (
+        PeriodAsk((year,), first_month=first, last_month=last)
+        if first <= last
+        else None
+    )
+
+
+def _months_across_years(text: str) -> bool:
+    """ "Oct 2024 to Mar 2025": one filter cannot hold it, so it is asked about."""
+    dated = re.findall(rf"\b{_MONTH_NAME}\s+(20\d{{2}})", text)
+    return len({year for _month, year in dated}) > 1
+
+
+def _month_number(name: str) -> int:
+    return [m.lower() for m in MONTHS].index(name) + 1
+
+
+def _since_year(text: str, day: date) -> PeriodAsk | None:
+    match = re.search(r"\bsince\s+(20\d{2})\b", text)
+    if not match or int(match.group(1)) > day.year:
+        return None
+    return PeriodAsk(tuple(range(int(match.group(1)), day.year + 1)))
 
 
 def _half_year(text: str, day: date) -> PeriodAsk | None:
@@ -131,6 +179,14 @@ def _explicit_years(text: str, day: date) -> PeriodAsk | None:
     return PeriodAsk(tuple(years)) if years else None
 
 
+def _between_years(text: str, day: date) -> PeriodAsk | None:
+    match = re.search(r"\bbetween\s+(20\d{2})\s+and\s+(20\d{2})\b", text)
+    if not match:
+        return None
+    start, end = sorted((int(match.group(1)), int(match.group(2))))
+    return PeriodAsk(tuple(range(start, end + 1)))
+
+
 def _full_year(two_or_four: str) -> int:
     return int(two_or_four) if len(two_or_four) == 4 else 2000 + int(two_or_four)
 
@@ -139,7 +195,10 @@ def _full_year(two_or_four: str) -> int:
 PERIOD_RULES: tuple[Callable[[str, date], PeriodAsk | None], ...] = (
     _relative_quarter,
     _explicit_quarter,
+    _months,
     _half_year,
+    _since_year,
+    _between_years,
     _last_n_years,
     _this_year,
     _last_year,
@@ -147,9 +206,16 @@ PERIOD_RULES: tuple[Callable[[str, date], PeriodAsk | None], ...] = (
 )
 
 
+#: Words that change the dates but that no rule reads. "After 2023" is not 2023, so a
+#: phrase with one of these is asked about rather than half understood.
+_NOT_READ = re.compile(
+    r"\b(?:before|after|recent\w*|lately|weeks?|days?)\b|\b(?:last|past)\s+\d+\s+months?\b"
+)
+
+
 def read_period_phrase(phrase: str, day: date) -> PeriodAsk | None:
     text = (phrase or "").strip().lower()
-    if not text:
+    if not text or _NOT_READ.search(text) or _months_across_years(text):
         return None
     for rule in PERIOD_RULES:
         ask = rule(text, day)
@@ -169,7 +235,7 @@ def resolve_period(
     """The period an answer should cover, with a note when the data forced a change."""
     ask = read_period_phrase(phrase, day)
     if ask is None:
-        return default_period(coverage)
+        return default_period(coverage, phrase)
     if coverage is None:
         return _as_period(ask, source="asked")
     fitted, note = fit_to_coverage(ask, coverage)
@@ -191,15 +257,16 @@ def with_period(
     )
 
 
-def default_period(coverage: DataCoverage | None) -> ResolvedPeriod:
+def default_period(coverage: DataCoverage | None, unread: str = "") -> ResolvedPeriod:
     """No timeframe named: the latest year in the data (to date when partial)."""
     if coverage is None:
         return ResolvedPeriod(years=(), label="All years in the data", source="default")
     ask = PeriodAsk((coverage.latest_year,), to_date=coverage.partial)
     period = _as_period(ask, source="default", coverage=coverage)
-    return _with_note(
-        period, "No timeframe was named, so this uses the latest year in the data."
+    reason = (
+        f"I couldn't read “{unread}” as dates" if unread else "No timeframe was named"
     )
+    return _with_note(period, f"{reason}, so this uses the latest year in the data.")
 
 
 def fit_to_coverage(ask: PeriodAsk, coverage: DataCoverage) -> tuple[PeriodAsk, str]:
@@ -223,9 +290,26 @@ def fit_to_coverage(ask: PeriodAsk, coverage: DataCoverage) -> tuple[PeriodAsk, 
         return PeriodAsk(
             kept
         ), f"The data runs to {reached}, so later years are left out."
+    if ask.monthly and kept[-1] == latest and coverage.grain == "month":
+        return _fit_months(ask, coverage, asked_text, reached)
     if ask.quarterly and kept[-1] == latest:
         return _fit_quarters(ask, coverage, asked_text, reached)
     return ask, ""
+
+
+def _fit_months(
+    ask: PeriodAsk, coverage: DataCoverage, asked_text: str, reached: str
+) -> tuple[PeriodAsk, str]:
+    latest = coverage.latest_position
+    if ask.last_month <= latest:
+        return ask, ""
+    first = min(ask.first_month, latest)
+    fitted = replace(ask, first_month=first, last_month=latest)
+    missing = "not all" if ask.first_month <= latest else "not"
+    return fitted, (
+        f"{asked_text} is {missing} in the data yet. The latest data runs to {reached}, "
+        f"so this shows {month_label(fitted)}."
+    )
 
 
 def _fit_quarters(
@@ -263,6 +347,15 @@ def _as_period(
             first=ask.first_quarter,
             last=ask.last_quarter,
             label=quarter_label(ask),
+            source=source,
+        )
+    if ask.monthly:
+        return ResolvedPeriod(
+            years=ask.years,
+            grain="month",
+            first=ask.first_month,
+            last=ask.last_month,
+            label=month_label(ask),
             source=source,
         )
     to_date = _runs_to_date(ask, coverage)
@@ -305,6 +398,11 @@ def years_label(years: tuple[int, ...]) -> str:
     return ", ".join(str(y) for y in years[:-1]) + f" and {years[-1]}"
 
 
+def month_label(ask: PeriodAsk) -> str:
+    first, last = MONTHS[ask.first_month - 1], MONTHS[ask.last_month - 1]
+    return f"{first if first == last else f'{first}–{last}'} {ask.years[-1]}"
+
+
 def quarter_label(ask: PeriodAsk) -> str:
     year = ask.years[-1]
     if ask.first_quarter == ask.last_quarter:
@@ -335,4 +433,6 @@ def coverage_label(coverage: DataCoverage) -> str:
 
 
 def describe_ask(ask: PeriodAsk) -> str:
+    if ask.monthly:
+        return month_label(ask)
     return quarter_label(ask) if ask.quarterly else years_label(ask.years)

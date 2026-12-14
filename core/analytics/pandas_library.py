@@ -231,13 +231,18 @@ def _empty_breakdown(column: str, agg: str, cuts: Sequence[str]) -> List[Analyti
                   f"{agg}({column}) by all", {"value": 0.0})]
 
 
-def compute_rank(source: FrameSource, args: PrimitiveArgs) -> List[AnalyticsFact]:
-    """Rank entities (carriers) by the measure, within each group_by cut."""
+def compute_rank(
+    source: FrameSource, args: PrimitiveArgs, *, rank_by: str = ""
+) -> List[AnalyticsFact]:
+    """Rank entities by the measure, within each group_by cut (carriers unless ``rank_by``)."""
     spec, frame, column, agg = _prepared(args, source)
-    entity = spec.entity_columns.get("carrier")
+    if rank_by and rank_by not in spec.columns:
+        return []
+    entity = rank_by or spec.entity_columns.get("carrier")
     cuts = _cuts(spec, _primary(source, spec), args.group_by)
     if frame is None or cuts is None or not entity or frame.empty or not _has(frame, entity):
         return []
+    cuts = [c for c in cuts if c != entity]
     totals = _aggregate(frame, column, agg, [entity, *cuts])
     facts: List[AnalyticsFact] = []
     # Cut, then rank within it — the order the SQL's ``ORDER BY cut, rank`` produces.

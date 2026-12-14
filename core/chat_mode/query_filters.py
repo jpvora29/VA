@@ -11,7 +11,7 @@ from typing import Any
 
 from core.analytics.periods import THROUGH_KEY, PeriodsThrough
 from core.analytics.sql import flow_spec
-from core.chat_mode.contracts import ResolvedScope
+from core.chat_mode.contracts import ResolvedScope, ScopeFilter
 
 #: Tools that read across years and need the prior year in scope.
 COMPARISON_TOOLS = frozenset(
@@ -25,9 +25,9 @@ COMPARISON_TOOLS = frozenset(
 )
 
 
-#: Tools that place a carrier in the whole market. The carrier filter picks whose
-#: row to show (``execute.keep_named_carriers``); it must not narrow the field
-#: being ranked, or every carrier is "#1 of 1".
+#: Tools that place one entity among all the others. A filter on the ranked column
+#: picks whose row to show (``execute.keep_named_entities``); it must not narrow
+#: the field being ranked, or every carrier is "#1 of 1".
 MARKET_TOOLS = frozenset({"compute_rank"})
 
 
@@ -35,11 +35,23 @@ def year_column(flow: str) -> str:
     return str(flow_spec(flow).date_columns.get("year") or "")
 
 
-def query_filters(scope: ResolvedScope, tool_name: str) -> dict[str, Any]:
+def ranked_column(flow: str, rank_by: str = "") -> str:
+    """The column a rank orders: ``rank_by`` when given, else the carrier column."""
+    return rank_by or str(flow_spec(flow).entity_columns.get("carrier") or "")
+
+
+def names_ranked_entity(f: ScopeFilter, rank_by: str = "") -> bool:
+    """True when this scope filter names an entity of the ranked column."""
+    return f.column == rank_by if rank_by else f.kind == "carrier"
+
+
+def query_filters(
+    scope: ResolvedScope, tool_name: str, rank_by: str = ""
+) -> dict[str, Any]:
     filters: dict[str, Any] = {
         f.column: _one_or_many(f.values)
         for f in scope.filters
-        if not (tool_name in MARKET_TOOLS and f.kind == "carrier")
+        if not (tool_name in MARKET_TOOLS and names_ranked_entity(f, rank_by))
     }
     period = scope.period
     if period is None or not period.years:

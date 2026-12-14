@@ -1,7 +1,8 @@
 """Layer 2 and HITL: names to stored values, follow-ups, preferences, clarification."""
 
 from core.chat_mode.carry_forward import carry_forward
-from core.chat_mode.clarify import SKIP_ANSWER, apply_answer, decide_clarification
+from core.chat_mode.clarify import decide_clarification
+from core.chat_mode.clarify_answer import SKIP_ANSWER, apply_answer
 from core.chat_mode.contracts import (
     EntityMention,
     ResolvedPeriod,

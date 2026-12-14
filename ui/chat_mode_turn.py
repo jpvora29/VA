@@ -154,6 +154,14 @@ def answer_message(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+#: The chip above the question, by what is unclear; every other kind is a name.
+_CLARIFY_HEADERS = {
+    "meaning": "Which measure?",
+    "timeframe": "Which dates?",
+    "conflict": "These don't fit together",
+}
+
+
 def clarify_message(clarification: Mapping[str, Any]) -> dict[str, Any]:
     """The shared clarify card's payload shape, so the existing card renders it."""
     question = Clarification(
@@ -167,9 +175,13 @@ def clarify_message(clarification: Mapping[str, Any]) -> dict[str, Any]:
             "questions": [
                 {
                     "id": question.qid,
-                    "header": "Quick check",
+                    "header": _CLARIFY_HEADERS.get(question.kind, "Which name?"),
                     "question": question.question,
-                    "options": [{"label": option} for option in question.options],
+                    "why": question.why,
+                    "options": [
+                        {"label": option, "description": question.hints.get(option, "")}
+                        for option in question.options
+                    ],
                     "allow_free_text": question.allow_free_text,
                 }
             ],

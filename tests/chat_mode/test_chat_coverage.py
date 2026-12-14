@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from sqlalchemy import text
 
-from core.analytics import PrimitiveArgs, compute_breakdown
+from core.analytics import PrimitiveArgs, compute_breakdown, compute_rank
 from core.analytics.frames import frame_source
 from core.analytics.tools.catalog import tool_schemas
 from core.analytics.tools.grounding import RANKED_TOP_N_DEFAULT, ground_call
@@ -180,6 +180,65 @@ def test_top_n_keeps_the_largest_cuts_on_both_executors(engine, executor):
     assert top[0].value >= top[1].value >= top[2].value
 
 
+@pytest.mark.parametrize("executor", ["sql", "pandas"])
+def test_rank_by_ranks_any_dimension_on_both_executors(engine, executor):
+    source = engine
+    if executor == "pandas":
+        frame = pd.read_sql("SELECT * FROM GPR", engine.connect())
+        source = frame_source({"GPR": frame})
+    args = PrimitiveArgs(
+        flow="gpr",
+        metric="premium",
+        group_by=("Product_Line",),  # the ranked column itself is not a cut
+        filters={"Country": "Singapore", "Year": 2025},
+    )
+    facts = compute_rank(args, rank_by="Product_Line", engine=source)
+    assert [(f.dims["entity"], f.rendered) for f in facts] == [
+        ("Property", "#1 of 4"),
+        ("Casualty", "#2 of 4"),
+        ("Marine", "#3 of 4"),
+        ("Cyber", "#4 of 4"),
+    ]
+    assert compute_rank(args, rank_by="Not_A_Column", engine=source) == []
+
+
+def test_rank_by_is_grounded_against_the_dimensions(engine):
+    ok, _ = ground_call(
+        "gpr",
+        {
+            "name": "compute_rank",
+            "rank_by": "Product_Line",
+            "group_by": ["Product_Line"],
+        },
+        engine=engine,
+    )
+    assert ok.options == {"rank_by": "Product_Line"} and ok.group_by == ()
+    _, rejected = ground_call(
+        "gpr", {"name": "compute_rank", "rank_by": "CLIENT_NAME"}, engine=engine
+    )
+    assert "CLIENT_NAME" in rejected.reason
+
+
+def test_a_rank_gets_the_measure_it_ranks_beside_it():
+    by_product = PlanStep(name="compute_rank", group_by=("Product_Line",))
+    products = PlanStep(name="compute_rank", options={"rank_by": "Product_Line"})
+    steps = apply_policies(
+        ChatPlan(steps=(by_product, products)), asked("AIG rank"), SCOPE
+    ).steps
+    assert [(s.name, s.group_by) for s in steps] == [
+        ("compute_breakdown", ("Product_Line",)),
+        ("compute_rank", ("Product_Line",)),
+        ("compute_rank", ()),
+    ]
+
+
+def test_a_rank_lifts_only_the_filter_on_the_ranked_column():
+    products = query_filters(SCOPE, "compute_rank", "Product_Line")
+    carriers = query_filters(SCOPE, "compute_rank")
+    assert products["Carrier_Group"] == "AIG" and "Country" in products
+    assert "Carrier_Group" not in carriers and "Country" in carriers
+
+
 # ── End to end ────────────────────────────────────────────────────────────────
 
 
@@ -276,3 +335,56 @@ def test_top_carriers_and_their_growth_keeps_the_top_list(engine):
         ],
     )
     assert len(result.body.rows) == 2 and "YoY growth %" in result.body.columns
+
+
+def test_rank_the_products_is_a_table_of_premium_and_rank(engine):
+    singapore = [{"kind": "country", "text": "SG"}]
+    result = ask(
+        engine,
+        "Rank the products in Singapore",
+        understood=understanding(entities=singapore, metric="rank", wants_list=True),
+        plans=[[{"name": "compute_rank", "rank_by": "Product_Line"}]],
+    )
+    assert result.body.columns == ("Product", "Premium", "Rank")
+    assert [(r["Product"], r["Rank"]) for r in result.body.rows] == [
+        ("Property", "#1 of 4"),
+        ("Casualty", "#2 of 4"),
+        ("Marine", "#3 of 4"),
+        ("Cyber", "#4 of 4"),
+    ]
+
+
+def test_a_ranked_carrier_list_shows_each_rows_own_rank(engine):
+    singapore = [{"kind": "country", "text": "SG"}]
+    result = ask(
+        engine,
+        "Rank the carriers in Singapore",
+        understood=understanding(entities=singapore, metric="rank", wants_list=True),
+        plans=[[{"name": "compute_rank"}]],
+    )
+    assert result.body.columns == ("Carrier", "Premium", "Rank")
+    assert [r["Rank"] for r in result.body.rows] == ["#1 of 3", "#2 of 3", "#3 of 3"]
+
+
+def test_a_carriers_rank_by_product_drops_the_constant_carrier_column(engine):
+    result = ask(
+        engine,
+        "AIG's rank by product in Singapore",
+        understood=understanding(entities=AIG_SG, metric="rank", wants_list=True),
+        plans=[[{"name": "compute_rank", "group_by": ["Product_Line"]}]],
+    )
+    assert result.body.columns == ("Product", "Premium", "Rank")
+    assert len(result.body.rows) == 4
+    assert all(r["Rank"].endswith("of 3") for r in result.body.rows)
+
+
+def test_where_a_named_product_ranks_is_a_kpi_with_its_premium(engine):
+    entities = [*AIG_SG, {"kind": "product", "text": "Property"}]
+    result = ask(
+        engine,
+        "Where does Property rank for AIG in Singapore?",
+        understood=understanding(entities=entities, metric="rank"),
+        plans=[[{"name": "compute_rank", "rank_by": "Product_Line"}]],
+    )
+    assert result.body.shape == "kpi" and result.body.kpi.label == "Premium"
+    assert [(m.label, m.value) for m in result.body.more] == [("Rank", "#1 of 4")]

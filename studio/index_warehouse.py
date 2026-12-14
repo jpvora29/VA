@@ -7,7 +7,7 @@ with no app open on it, then publish the indexed file:
     python -m studio.index_warehouse C:\\data\\warehouse.db
     python -m studio.index_warehouse C:\\data\\warehouse.db --filter-indexes
 
-The analytics indexes are always built. ``--filter-indexes`` adds the opt-in
+The analytics indexes and the Carrier name list's index are always built. ``--filter-indexes`` adds the opt-in
 single-column filter indexes (see ``studio.indexes.filter_index_plan``) — worth it only
 on a warehouse too wide for the filter cube, and minutes each on a huge table.
 
@@ -27,6 +27,7 @@ from core.registry import get_flow_registry
 from studio.indexes import (
     ensure_filter_indexes,
     ensure_indexes,
+    ensure_picker_indexes,
     missing_filter_indexes,
     missing_index_names,
 )
@@ -52,8 +53,14 @@ def present_flows(engine: Engine, flows: Sequence[str]) -> List[str]:
 
 
 def build_indexes(engine: Engine, flows: Sequence[str]) -> List[str]:
-    """Create every missing analytics index, over the flows whose table the file holds."""
-    return [name for flow in present_flows(engine, flows) for name in ensure_indexes(flow, engine)]
+    """Create every missing index the app relies on, over the flows whose table the file holds:
+    the analytics indexes, then the one behind Setup's Carrier name list."""
+    return [
+        name
+        for flow in present_flows(engine, flows)
+        for ensure in (ensure_indexes, ensure_picker_indexes)
+        for name in ensure(flow, engine)
+    ]
 
 
 def build_filter_indexes(engine: Engine, flows: Sequence[str]) -> List[str]:

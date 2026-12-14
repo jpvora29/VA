@@ -188,7 +188,10 @@ def test_the_welcome_screen_is_hidden_through_the_viewport():
 def test_the_working_card_waits_for_the_answer_not_the_run():
     js = Path("assets/chat_experience.js").read_text(encoding="utf-8")
     assert "if (!now && was) { finishPending(); }" in js
-    assert "turnCount(ASSISTANT_TURNS) > pending.answers" in js
+    assert "turnCount(ANSWER_TURNS) > pending.answers" in js
+    # A clarify card ends it too, but not the one being answered: that card leaves as
+    # the answer lands, so counting both together kept the card under the answer.
+    assert "card !== pending.asked" in js
     # The answer on the page ends the card, even while the run flag is still up
     # (early publish, a stop button that hides a poll later)...
     assert "if (answerArrived()) { clearPending(); }" in js

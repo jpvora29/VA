@@ -38,6 +38,7 @@ from sqlalchemy import inspect, text
 
 from core.registry import get_flow_registry
 from logger import get_logger
+from studio.carrier_entities import CARRIER_NAME_COLUMN
 
 logger = get_logger(__name__)
 
@@ -217,6 +218,46 @@ def filter_index_plan(flow: str = "gpr") -> Tuple[IndexSpec, ...]:
     )
 
 
+def picker_index_plan(flow: str = "gpr") -> tuple[IndexSpec, ...]:
+    """The index behind Setup's Carrier name list: one carrier's entities, in scope.
+
+    That list is not in the filter cube, so each change of carrier or filter is a
+    ``SELECT DISTINCT "Carrier_Name" … WHERE "Carrier_Group" IN (…)`` on the warehouse
+    (``studio.data._distinct_where``). Two things set it apart from `index_plan`:
+
+    * It compares text EXACTLY — the values come from the form's own lists — so the columns
+      keep the default collation. The ``_nc`` indexes cannot be searched by it.
+    * Only the warehouse is asked. A run's working book never is, so `ensure_indexes` leaves
+      this one out rather than add an index build to every run.
+    """
+    spec = get_flow_registry().get(flow)
+    if spec is None or CARRIER_NAME_COLUMN not in spec.columns:
+        return ()
+    scope = _columns_for(spec, ("carrier", "country", "year"))
+    if not scope:
+        return ()
+    return (
+        IndexSpec(
+            name=f"{_PREFIX}_{spec.primary_table}_carrier_country_year_name".lower(),
+            table=spec.primary_table,
+            columns=(*scope, CARRIER_NAME_COLUMN),
+        ),
+    )
+
+
+def missing_picker_indexes(flow: str, engine: Any) -> tuple[IndexSpec, ...]:
+    """The picker index this database lacks — none when it has no Carrier name column."""
+    plan = picker_index_plan(flow)
+    if not plan or not inspect(engine).has_table(plan[0].table):
+        return ()
+    table = plan[0].table
+    columns = {c["name"] for c in inspect(engine).get_columns(table)}
+    present = existing_indexes(engine, table)
+    return tuple(
+        spec for spec in plan if set(spec.columns) <= columns and spec.name not in present
+    )
+
+
 def missing_filter_indexes(flow: str, engine: Any) -> Tuple[IndexSpec, ...]:
     """The filter-column indexes this database does not have yet.
 
@@ -240,8 +281,12 @@ def missing_index_names(flows: Sequence[str], engine: Any) -> List[str]:
     survey table is not missing survey indexes.
     """
     tables = set(inspect(engine).get_table_names())
-    return [spec.name for flow in flows for spec in missing_indexes(flow, engine)
-            if spec.table in tables]
+    return [
+        spec.name
+        for flow in flows
+        for spec in (*missing_indexes(flow, engine), *missing_picker_indexes(flow, engine))
+        if spec.table in tables
+    ]
 
 
 def ensure_indexes(flow: str = "gpr", engine: Any = None) -> List[str]:
@@ -256,6 +301,11 @@ def ensure_indexes(flow: str = "gpr", engine: Any = None) -> List[str]:
 
         engine = get_engine()
     return create_indexes(missing_indexes(flow, engine), engine)
+
+
+def ensure_picker_indexes(flow: str, engine: Any) -> List[str]:
+    """Create the Carrier name picker's index if it is missing (see `picker_index_plan`)."""
+    return create_indexes(missing_picker_indexes(flow, engine), engine)
 
 
 def ensure_filter_indexes(flow: str, engine: Any) -> List[str]:
@@ -303,6 +353,7 @@ def _ensure_each(flows: Sequence[str], engine: Any) -> None:
     for flow in flows:
         try:
             ensure_indexes(flow, engine)
+            ensure_picker_indexes(flow, engine)
         except Exception as exc:  # noqa: BLE001 - indexing must never block startup
             logger.warning("studio: analytics indexing for %s skipped: %s", flow, exc)
 
@@ -315,7 +366,11 @@ def ensure_indexes_soon(flows: Sequence[str], engine: Any) -> Optional[threading
     busy timeout. Returns the thread when one was started. Nothing is started when nothing
     is missing, so every launch after the first pays a ``sqlite_master`` read and no thread.
     """
-    pending = [flow for flow in flows if missing_indexes(flow, engine)]
+    pending = [
+        flow
+        for flow in flows
+        if missing_indexes(flow, engine) or missing_picker_indexes(flow, engine)
+    ]
     if not pending:
         return None
     if _database_bytes(engine) < _BACKGROUND_BYTES:

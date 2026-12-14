@@ -24,6 +24,7 @@ from core.analytics.sql import find_metric, flow_spec
 from core.analytics.tools.catalog import (
     CATALOG,
     ToolSpec,
+    dimension_columns,
     groupable_columns,
     ranked_columns,
 )
@@ -253,6 +254,11 @@ def ground_call(
         return None, RejectedCall(name, f"ungrounded filter(s): {list(filters.dropped)}")
 
     options = _ground_options(tool, call)
+    rank_by = options.get("rank_by")
+    if rank_by and rank_by not in dimension_columns(flow_spec(flow), engine=engine):
+        return None, RejectedCall(name, f"cannot rank by {rank_by!r}")
+    if rank_by:
+        group_by = tuple(column for column in group_by if column != rank_by)
     if any(column in ranked_columns(flow_spec(flow)) for column in group_by):
         options["top_n"] = bounded_top_n(options.get("top_n"))
     return (
