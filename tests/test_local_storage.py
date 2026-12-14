@@ -5,7 +5,7 @@ the app wrote there (app_state.db, uploaded datasets, the seed, caches) and ever
 index it added to the shared warehouse turned into conflict copies — one per user.
 These tests pin the two rules that stop it: runtime stores default to
 ``%LOCALAPPDATA%\\VA``, and a configured warehouse is opened read-only and indexed
-only by ``studio.index_warehouse``.
+only by ``studio.index_warehouse`` (or into a local copy: test_local_warehouse.py).
 """
 from __future__ import annotations
 
@@ -80,15 +80,17 @@ def test_readonly_engine_reads_but_refuses_every_write(warehouse):
     assert warehouse.read_bytes() == before
 
 
-def test_studio_engine_opens_a_configured_warehouse_read_only(monkeypatch, warehouse):
+def test_studio_engine_opens_a_configured_warehouse_read_only(monkeypatch, warehouse, tmp_path):
     from studio import data
 
     monkeypatch.setenv("STUDIO_DB_PATH", str(warehouse))
+    monkeypatch.setenv("STUDIO_CACHE_DIR", str(tmp_path / "cache"))
     data.get_engine.cache_clear()
     try:
+        before = warehouse.read_bytes()
         eng = data.get_engine()
-        # It used to index the file here; now it only reports what is missing.
-        assert missing_index_names(("gpr",), eng)
+        # The missing indexes go into a local copy (tests/test_local_warehouse.py), never here.
+        assert warehouse.read_bytes() == before
         with pytest.raises(OperationalError, match="readonly"):
             with eng.begin() as conn:
                 conn.execute(text('CREATE INDEX ix_probe ON GPR ("Year")'))

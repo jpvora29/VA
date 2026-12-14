@@ -192,9 +192,8 @@ def missing_indexes(flow: str, engine: Any) -> Tuple[IndexSpec, ...]:
 def auto_index_enabled() -> bool:
     """``STUDIO_AUTO_INDEX=off`` opts out of building indexes on first use.
 
-    On by default. It only reaches the app-built seed DB: a configured warehouse is
-    opened read-only and indexed once by whoever publishes it
-    (``python -m studio.index_warehouse``).
+    On by default. The app-built seed DB is indexed in place; a configured warehouse is
+    never written, so its missing indexes go into a local copy (`studio.local_warehouse`).
     """
     return os.getenv("STUDIO_AUTO_INDEX", "on").strip().lower() != "off"
 
@@ -274,19 +273,28 @@ def missing_filter_indexes(flow: str, engine: Any) -> Tuple[IndexSpec, ...]:
                  if spec.columns[0] in columns and spec.name not in present)
 
 
-def missing_index_names(flows: Sequence[str], engine: Any) -> List[str]:
-    """Planned index names this database lacks, over the flows whose table it holds.
+def missing_index_specs(flows: Sequence[str], engine: Any) -> list[IndexSpec]:
+    """The planned indexes this database lacks and could hold.
 
-    A flow whose table is absent is skipped, not reported: a warehouse without the
-    survey table is not missing survey indexes.
+    A table or column the database does not have is skipped, not reported: a warehouse
+    without the survey table is not missing survey indexes.
     """
-    tables = set(inspect(engine).get_table_names())
+    inspector = inspect(engine)
+    columns = {
+        table: {c["name"].lower() for c in inspector.get_columns(table)}
+        for table in inspector.get_table_names()
+    }
     return [
-        spec.name
+        spec
         for flow in flows
         for spec in (*missing_indexes(flow, engine), *missing_picker_indexes(flow, engine))
-        if spec.table in tables
+        if {c.lower() for c in spec.columns} <= columns.get(spec.table, set())
     ]
+
+
+def missing_index_names(flows: Sequence[str], engine: Any) -> List[str]:
+    """The names of `missing_index_specs`."""
+    return [spec.name for spec in missing_index_specs(flows, engine)]
 
 
 def ensure_indexes(flow: str = "gpr", engine: Any = None) -> List[str]:
@@ -341,12 +349,12 @@ def create_indexes(specs: Sequence[IndexSpec], engine: Any) -> List[str]:
 _BACKGROUND_BYTES = 256 * 1024 * 1024
 
 
-def _database_bytes(engine: Any) -> int:
-    path = getattr(getattr(engine, "url", None), "database", None)
+def builds_in_background(path: Any) -> bool:
+    """True when the database file is too large to index while someone waits."""
     try:
-        return os.path.getsize(path) if path else 0
+        return bool(path) and os.path.getsize(path) >= _BACKGROUND_BYTES
     except OSError:
-        return 0
+        return False
 
 
 def _ensure_each(flows: Sequence[str], engine: Any) -> None:
@@ -373,7 +381,7 @@ def ensure_indexes_soon(flows: Sequence[str], engine: Any) -> Optional[threading
     ]
     if not pending:
         return None
-    if _database_bytes(engine) < _BACKGROUND_BYTES:
+    if not builds_in_background(getattr(getattr(engine, "url", None), "database", None)):
         _ensure_each(pending, engine)
         return None
     logger.info("studio: building %s analytics indexes in the background (one-time for "

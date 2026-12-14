@@ -7,6 +7,9 @@ with no app open on it, then publish the indexed file:
     python -m studio.index_warehouse C:\\data\\warehouse.db
     python -m studio.index_warehouse C:\\data\\warehouse.db --filter-indexes
 
+Skipping this is safe but costs every user: each machine then builds the indexes into its
+own local copy of the file (``studio.local_warehouse``).
+
 The analytics indexes and the Carrier name list's index are always built. ``--filter-indexes`` adds the opt-in
 single-column filter indexes (see ``studio.indexes.filter_index_plan``) — worth it only
 on a warehouse too wide for the filter cube, and minutes each on a huge table.

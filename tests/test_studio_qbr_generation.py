@@ -109,8 +109,18 @@ def test_swot_strengths_include_premium_scale_and_share_of_portfolio():
     from studio.narrate.commentary import build_swot
 
     res = compute_overall(filters={"carrier": "Zurich", "country": ["Singapore"], "year": 2025}, engine=ENG)
-    strengths = " ".join(build_swot(res).strengths)
-    assert "of the book" in strengths  # high premium + share-of-portfolio strength
+    # The biggest line's premium and its share of the carrier's own premium, read straight
+    # from the table, whatever the sentence around them says.
+    with ENG.connect() as conn:
+        lines = conn.exec_driver_sql(
+            "SELECT Product_Line, SUM(Premium) FROM GPR WHERE Carrier_Group = 'Zurich' "
+            "AND Country = 'Singapore' AND Year = 2025 GROUP BY Product_Line ORDER BY 2 DESC"
+        ).fetchall()
+    name, premium = lines[0]
+    share = premium / sum(value for _, value in lines) * 100
+    strength = next(s for s in build_swot(res).strengths if s.startswith(name))
+    assert f"{premium / 1e6:.1f}M" in strength
+    assert f"{share:.0f}%" in strength
 
 
 def test_peer_average_is_mean_of_peer_totals_not_per_row():

@@ -18,10 +18,9 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from sqlalchemy import create_engine, text
 
-from core.readonly_sqlite import readonly_sqlite_engine
 from core.registry import get_flow_registry
 from logger import get_logger
-from studio import cube_store
+from studio import cube_store, local_warehouse
 
 logger = get_logger(__name__)
 
@@ -45,18 +44,18 @@ def get_engine():
 
     A configured warehouse is opened READ-ONLY. It is a shared file (a OneDrive
     folder), and one user's app writing indexes into its synced copy is what forks
-    it into conflict copies. Its indexes are built once by whoever publishes it
-    (``python -m studio.index_warehouse <path>``); this only warns when they are
-    missing, because unindexed every one of the few thousand reads a deck makes is
-    a full table scan — a build in hours rather than minutes.
+    it into conflict copies. Its indexes are best built once by whoever publishes it
+    (``python -m studio.index_warehouse <path>``). When any is missing they are built
+    here into a local copy, which this engine reads as soon as it is ready
+    (:mod:`studio.local_warehouse`).
 
     The seed DB is the app's own file, so its indexes are still built here.
     """
     path = os.getenv("STUDIO_DB_PATH") or os.getenv("DB_PATH")
     if path:
         logger.info("studio: using DB at %s (read-only)", path)
-        engine = readonly_sqlite_engine(path)
-        _warn_on_missing_indexes(engine, path)
+        engine = local_warehouse.warehouse_engine(path)
+        _prepare_warehouse(engine, path)
         return engine
     from studio.seed import ensure_seed_db
 
@@ -65,6 +64,19 @@ def get_engine():
     engine = create_engine(f"sqlite:///{seed}")
     _ensure_analytics_indexes(engine)
     return engine
+
+
+def _prepare_warehouse(engine, path: str) -> None:
+    """Build a configured warehouse's missing indexes into a local copy, or just warn."""
+    from studio.indexes import auto_index_enabled
+
+    if not auto_index_enabled():
+        _warn_on_missing_indexes(engine, path)
+        return
+    try:
+        local_warehouse.prepare_soon(path)
+    except Exception as exc:  # noqa: BLE001 - indexing must never block startup
+        logger.warning("studio: warehouse indexing skipped: %s", exc)
 
 
 def _warn_on_missing_indexes(engine, path: str) -> None:

@@ -47,6 +47,7 @@ from core.registry import get_flow_registry
 from logger import get_logger
 from studio import carrier_entities as E
 from studio import period as P
+from studio.local_warehouse import readable_path
 
 logger = get_logger(__name__)
 
@@ -271,7 +272,7 @@ def _source_path(engine: Any) -> str:
     path = getattr(getattr(engine, "url", None), "database", None)
     if not path or path == ":memory:":
         raise ValueError("the working book can only slice a file-backed SQLite warehouse")
-    return str(Path(path).resolve())
+    return str(readable_path(path).resolve())
 
 
 def _read_only_uri(path: str) -> str:
