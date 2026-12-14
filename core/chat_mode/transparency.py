@@ -13,6 +13,7 @@ from core.chat_mode.contracts import (
     Transparency,
     Understanding,
 )
+from core.chat_mode.period_table import STYLES
 from core.chat_mode.vocabulary import FLOW_LABELS, columns_for, kind_label
 
 #: Shown as "All …" when the question set no filter of that kind.
@@ -54,6 +55,11 @@ def filter_lines(scope: ResolvedScope) -> tuple[FilterLine, ...]:
 
 
 def measure_text(scope: ResolvedScope, understanding: Understanding | None) -> str:
+    if understanding is not None and understanding.compares_survey:
+        return "Premium and survey score · Premium and Survey data"
+    if understanding is not None and understanding.period_views:
+        views = ", ".join(STYLES[v].title.lower() for v in understanding.period_views)
+        return f"Premium, {views} · Premium data"
     metric = (understanding.metric if understanding else "") or "premium"
     dataset = FLOW_LABELS.get(scope.flow, scope.flow)
     return f"{metric[:1].upper()}{metric[1:]} · {dataset} data"

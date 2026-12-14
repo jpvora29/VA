@@ -10,30 +10,33 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from typing import Any, Literal
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from core.chat_mode.contracts import ChatMemory, EntityMention, Understanding
 from core.chat_mode.follow_up import describe_shape
+from core.chat_mode.lenient import (
+    Flag,
+    Flow,
+    MessageKind,
+    NameKind,
+    Text,
+    TextList,
+    is_a_name,
+    read_mentions,
+)
 from core.chat_mode.preferences import PREFIX
 from core.llm.predict import Predictor
 from core.llm.signature import InputField, OutputField, Signature
+from logger import get_logger
+
+logger = get_logger(__name__)
 
 
 class Mention(BaseModel):
-    kind: Literal[
-        "carrier",
-        "country",
-        "region",
-        "product",
-        "segment",
-        "industry",
-        "practice",
-        "section",
-        "attribute",
-    ] = Field(description="What kind of name this is.")
-    text: str = Field(
+    kind: NameKind = Field(description="What kind of name this is.")
+    text: Text = Field(
         description="The name exactly as the user wrote it, e.g. 'SG', 'chubb'."
     )
 
@@ -47,17 +50,21 @@ class UnderstandSignature(Signature):
       wallet, share of portfolio (appetite), growth / YoY, peer average, whitespace.
     - "survey": the broker survey of carriers. Measures: average score, NPS, scores by
       practice, section and attribute, peer average, service gaps.
+    A question about both at once ("premium vs survey score"): compares_survey true, and
+    flow "gpr".
     Pick "survey" only for survey words (score, NPS, rating, survey, attribute, service).
 
     Rules:
     - entities: every carrier, country, region, product, segment, industry, practice,
-      section or attribute named, copied verbatim. Do not correct spelling, expand
+      section, attribute or single client named, copied verbatim. Do not correct spelling, expand
       codes or add names the user did not write. Marsh is the broker, never a carrier.
-      Words like "peers", "market" or "all carriers" are not names.
+      Words like "peers", "market", "accounts", "top clients" or "all carriers" are
+      not names.
     - metric: the measure asked for in a few plain words ("premium", "rank",
       "yoy growth", "share of wallet", "nps").
     - time_phrase: the timeframe words exactly as written ("this quarter", "2024",
-      "last 3 years", "ytd"). Empty when none.
+      "last 3 years", "ytd"). Empty when none. "Quarter on quarter", "MoM" and "TTM"
+      are not timeframes: "QoQ for the past 2 years" is "past 2 years".
     - is_follow_up: true when the question leans on the previous turn ("what about
       Hong Kong?", "and last year?", "how about Zurich?").
     - mentions_own_carrier: true for "we", "us", "our", "my carrier".
@@ -91,33 +98,31 @@ class UnderstandSignature(Signature):
     )
     saved_preferences: str = InputField(desc="Preferences the user saved.")
 
-    kind: Literal[
-        "data_question",
-        "greeting",
-        "help",
-        "set_preference",
-        "clear_preferences",
-        "off_topic",
-    ] = OutputField(desc="What kind of message this is.")
-    flow: Literal["gpr", "survey"] = OutputField(desc="Which dataset answers it.")
-    metric: str = OutputField(desc="The measure asked for, in a few plain words.")
-    entities: list[Mention] = OutputField(desc="Every name in the question, verbatim.")
-    time_phrase: str = OutputField(desc="The timeframe words as written, or empty.")
-    is_follow_up: bool = OutputField(desc="Leans on the previous turn.")
-    mentions_own_carrier: bool = OutputField(desc="Says we / our / my carrier.")
-    mentions_peers: bool = OutputField(desc="Compares with peers.")
-    wants_list: bool = OutputField(desc="Asks for a list, ranking or breakdown.")
-    sub_questions: list[str] = OutputField(desc="The asks in order.")
-    clarify_question: str = OutputField(
+    kind: MessageKind = OutputField(desc="What kind of message this is.")
+    flow: Flow = OutputField(desc="Which dataset answers it.")
+    metric: Text = OutputField(desc="The measure asked for, in a few plain words.")
+    entities: Annotated[list[Mention], BeforeValidator(read_mentions)] = OutputField(
+        desc="Every name in the question, verbatim."
+    )
+    time_phrase: Text = OutputField(desc="The timeframe words as written, or empty.")
+    is_follow_up: Flag = OutputField(desc="Leans on the previous turn.")
+    mentions_own_carrier: Flag = OutputField(desc="Says we / our / my carrier.")
+    mentions_peers: Flag = OutputField(desc="Compares with peers.")
+    compares_survey: Flag = OutputField(
+        desc="Asks for premium AND survey score / NPS / rating in one question."
+    )
+    wants_list: Flag = OutputField(desc="Asks for a list, ranking or breakdown.")
+    sub_questions: TextList = OutputField(desc="The asks in order.")
+    clarify_question: Text = OutputField(
         desc="Only when the meaning is unclear; else empty."
     )
-    clarify_options: list[str] = OutputField(
+    clarify_options: TextList = OutputField(
         desc="Options for clarify_question; else empty."
     )
-    preference_slot: str = OutputField(
+    preference_slot: Text = OutputField(
         desc="For set_preference: country, carrier or answer_format."
     )
-    preference_value: str = OutputField(desc="For set_preference: the value to save.")
+    preference_value: Text = OutputField(desc="For set_preference: the value to save.")
 
 
 UNDERSTAND = Predictor(
@@ -132,13 +137,17 @@ def understand_question(
     *,
     client: Any = None,
 ) -> Understanding:
-    prediction = UNDERSTAND(
-        client=client,
-        question=question,
-        today=day.isoformat(),
-        previous_turns=describe_recent(memory),
-        saved_preferences=describe_prefs(memory),
-    )
+    inputs = {
+        "question": question,
+        "today": day.isoformat(),
+        "previous_turns": describe_recent(memory),
+        "saved_preferences": describe_prefs(memory),
+    }
+    try:
+        prediction = UNDERSTAND(client=client, **inputs)
+    except ValueError as error:  # cut-off JSON, or prose instead of the fields
+        logger.warning("Chat mode could not read a question, trying again: %s", error)
+        prediction = UNDERSTAND(client=client, **inputs)
     return to_understanding(question, prediction)
 
 
@@ -150,10 +159,13 @@ def to_understanding(question: str, prediction: Any) -> Understanding:
         flow=prediction.flow,
         metric=(prediction.metric or "premium").strip(),
         entities=tuple(
-            EntityMention(kind=m.kind, text=m.text) for m in prediction.entities or ()
+            EntityMention(kind=m.kind, text=m.text)
+            for m in prediction.entities or ()
+            if is_a_name(m.text)
         ),
         time_phrase=(prediction.time_phrase or "").strip(),
         wants_list=bool(prediction.wants_list),
+        compares_survey=bool(prediction.compares_survey),
         is_follow_up=bool(prediction.is_follow_up),
         mentions_peers=bool(prediction.mentions_peers),
         mentions_own_carrier=bool(prediction.mentions_own_carrier),

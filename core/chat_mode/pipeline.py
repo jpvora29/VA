@@ -24,6 +24,8 @@ def answer_chat_question(request: ChatRequest, deps: ChatDeps) -> ChatResult:
         .add_non_data_reply()  # hello / help / preferences / off-topic: stops here
         .add_scope()  # layer 2: names -> stored values, follow-up, preferences, period
         .add_clarification()  # HITL: one question back, stops here
+        .add_premium_and_survey()  # asks for both datasets: answers here
+        .add_period_tables()  # QoQ, MoM, TTM or YTD over years: answers here
         .add_results()  # layers 4 + 5: plan, policies, run the tools
         .add_second_round_results()  # only when part two needs part one's numbers
         .add_answer()  # shape, write, verify
@@ -46,6 +48,8 @@ def resume_after_clarification(
         .add_memory()
         .add_clarification_answer(clarification, answer)
         .add_clarification()  # another gap gets its own question
+        .add_premium_and_survey()
+        .add_period_tables()
         .add_results()
         .add_second_round_results()
         .add_answer()

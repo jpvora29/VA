@@ -21,6 +21,7 @@ from core.chat_mode.contracts import (
     ScopeFilter,
     Understanding,
 )
+from core.chat_mode.period_views import names_view
 from core.chat_mode.vocabulary import columns_for
 
 _OPENERS = re.compile(
@@ -68,11 +69,17 @@ def carry_question(
     return replace(
         understanding,
         metric=previous.metric or understanding.metric,
+        compares_survey=previous.compares_survey or understanding.compares_survey,
         mentions_peers=previous.mentions_peers or understanding.mentions_peers,
     )
 
 
 def changes_only_scope(understanding: Understanding) -> bool:
+    """See ``_names_only``. "Now month on month" changes the calculation, not the scope."""
+    return not names_view(understanding.question) and _names_only(understanding)
+
+
+def _names_only(understanding: Understanding) -> bool:
     """True when nothing is left of the question but names, a timeframe and filler."""
     if not understanding.is_follow_up or understanding.kind != "data_question":
         return False
@@ -132,6 +139,7 @@ def asked_shape(
         mentions_peers=understanding.mentions_peers,
         steps=steps,
         two_rounds=two_rounds,
+        compares_survey=understanding.compares_survey,
     )
 
 

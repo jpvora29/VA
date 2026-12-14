@@ -14,6 +14,10 @@ from dataclasses import replace
 
 from core.agents.common.peer_privacy import PeerRedactor, redactor_for
 from core.chat_mode.answer import fallback_text, try_write_answer
+from core.chat_mode.both_datasets import (
+    compare_datasets,
+    read_as_both,
+)
 from core.chat_mode.carry_forward import carry_forward
 from core.chat_mode.clarify import decide_clarification
 from core.chat_mode.clarify_answer import apply_answer
@@ -27,7 +31,10 @@ from core.chat_mode.contracts import (
     ChatRequest,
     ChatResult,
     Clarification,
+    DataCoverage,
+    DirectAnswer,
     PlanStep,
+    ResolvedPeriod,
     ResolvedScope,
     StepResult,
     Transparency,
@@ -46,10 +53,13 @@ from core.chat_mode.levels import ScopePart, level_note, scope_has_data, split_l
 from core.chat_mode.mapping import map_entities
 from core.chat_mode.memory import load_memory
 from core.chat_mode.non_data import reply_to
+from core.chat_mode.period_answer import answer_by_period
+from core.chat_mode.period_views import read_views, timeframe_only, view_period
 from core.chat_mode.planner import propose_plan
 from core.chat_mode.planner_filters import adopt_named_filters, keep_found_filters
 from core.chat_mode.policies import apply_policies
 from core.chat_mode.preferences import apply_preferences
+from core.chat_mode.query_filters import year_column
 from core.chat_mode.shape import SHAPE_BUILDERS, choose_shape
 from core.chat_mode.transparency import describe_scope
 from core.chat_mode.unanswered import (
@@ -91,6 +101,7 @@ class ChatResultBuilder:
         self._proposed: tuple[PlanStep, ...] = ()
         self._results: tuple[StepResult, ...] = ()
         self._no_data = False
+        self._direct: DirectAnswer | None = None
         self._status = "answered"
         self._text = ""
         self._body = AnswerBody()
@@ -129,6 +140,10 @@ class ChatResultBuilder:
             self._deps.today(),
             client=self._deps.understand_client,
         )
+        understanding = replace(
+            read_as_both(understanding),
+            time_phrase=timeframe_only(understanding.time_phrase),
+        )
         self._understanding = lean_on_previous(understanding, self._memory)
         return self
 
@@ -154,11 +169,35 @@ class ChatResultBuilder:
         return self
 
     def _dated(self, scope: ResolvedScope) -> ResolvedScope:
+        views = read_views(self._understanding, self._asked().topic)
+        self._understanding = replace(self._understanding, period_views=views)
+        coverage = self._deps.coverage(scope.flow)
+        if views and coverage is not None:
+            return replace(scope, period=self._period_for_views(scope, coverage))
         return with_period(
             scope,
             self._understanding,
             self._deps.today(),
             self._deps.coverage(scope.flow),
+        )
+
+    def _period_for_views(
+        self, scope: ResolvedScope, coverage: DataCoverage
+    ) -> ResolvedPeriod:
+        """An inherited timeframe is kept only if someone chose it, or the last answer
+        was a period table too. A default single year would make a one-year table."""
+        prior, asked = self._memory.last_scope, self._memory.last_asked
+        chosen = prior is not None and (
+            (prior.period is not None and prior.period.source != "default")
+            or (asked is not None and read_views(self._understanding, asked.topic))
+        )
+        years = self._deps.values(scope.flow, year_column(scope.flow))
+        return view_period(
+            self._understanding,
+            scope.period if chosen else None,
+            self._deps.today(),
+            coverage,
+            [int(float(y)) for y in years],
         )
 
     # ── HITL ────────────────────────────────────────────────────────────────
@@ -194,10 +233,51 @@ class ChatResultBuilder:
             )
         return self
 
+    # ── Premium and survey together ─────────────────────────────────────────
+
+    def add_premium_and_survey(self) -> ChatResultBuilder:
+        """A question about both datasets is answered here; the single-dataset layers
+        after it then have nothing to do."""
+        if self._stopped or self._understanding is None or self._scope is None:
+            return self
+        if not self._understanding.compares_survey:
+            return self
+        self._deps.on_step("chat_fetch")
+        self._direct = compare_datasets(self._asked().topic, self._scope, self._deps)
+        self._text, self._body = self._direct.text, self._direct.body
+        return self
+
+    # ── Period tables ───────────────────────────────────────────────────────
+
+    def add_period_tables(self) -> ChatResultBuilder:
+        """Quarter on quarter, month on month, trailing 12 months, year to date."""
+        if self._stopped or self._direct or self._understanding is None:
+            return self
+        if self._scope is None or not self._understanding.period_views:
+            return self
+        if asks_only_unavailable(self._understanding):  # "QoQ loss ratio"
+            return self
+        self._deps.on_step("chat_fetch")
+        self._direct = answer_by_period(
+            self._asked().topic,
+            self._understanding.period_views,
+            self._scope,
+            self._deps,
+            self._understanding.mentions_peers,
+        )
+        if self._direct is not None:
+            self._text, self._body = self._direct.text, self._direct.body
+        return self
+
     # ── Layers 4 + 5 ────────────────────────────────────────────────────────
 
     def add_results(self) -> ChatResultBuilder:
-        if self._stopped or self._understanding is None or self._scope is None:
+        if (
+            self._stopped
+            or self._direct
+            or self._understanding is None
+            or self._scope is None
+        ):
             return self
         self._deps.on_step("chat_plan")
         previous = self._memory.last_asked
@@ -303,6 +383,8 @@ class ChatResultBuilder:
         """Say which part of the question got no figure, after the part that did."""
         if self._stopped or self._understanding is None:
             return self
+        if self._understanding.compares_survey:  # "claims" is a survey area there
+            return self
         parts = unanswered_parts(
             self._understanding, self._proposed, self._plan, self._results
         )
@@ -367,6 +449,7 @@ class ChatResultBuilder:
             self._understanding,
             level_note(self._parts),
             unused_names_note(self._understanding),
+            *(self._direct.notes if self._direct else ()),
         )
         return self
 

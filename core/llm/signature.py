@@ -76,7 +76,7 @@ class SignatureMeta(type):
         """Both field tuples with real types, resolved once and cached per class."""
         cached = cls.__dict__.get("_field_specs")
         if cached is None:
-            hints = get_type_hints(cls)
+            hints = get_type_hints(cls, include_extras=True)
             cached = {
                 kind: tuple(FieldSpec(name, hints.get(name, str), desc)
                             for name, desc in declared)

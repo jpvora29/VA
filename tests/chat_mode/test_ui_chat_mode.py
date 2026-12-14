@@ -19,8 +19,10 @@ from ui.chat_mode_turn import (
     resume_answer_of,
     turn_question,
 )
+from ui.chat_turn import TurnRequest, finish_transcript
 from ui.components.chat_mode import money_value, plain_answer, table_size
 from ui.components.chatbot import clarify_card, clarify_questions_of
+from ui.jobs import Job
 
 
 def answered() -> ChatResult:
@@ -234,3 +236,18 @@ def test_only_a_wide_or_long_table_scrolls_inside_its_frame():
     assert table_size(["Product", "Premium"], short) == ""
     assert table_size([f"c{i}" for i in range(6)], short) == "is-wide"
     assert table_size(["Product", "Premium"], short * 16) == "is-long"
+
+
+def test_a_failed_turn_is_drawn_as_a_chat_mode_card():
+    request = TurnRequest("t", 1, {"mode": "chat", "messages": []}, None)
+    chat = finish_transcript(request, Job("t", error="boom"), commit=None)
+    message = chat["messages"][-1]
+    assert message["mode"] == "chat" and "went wrong" in message["content"]
+    card = plain_answer(message).children[1]
+    assert card.className == "chat-plain chat-plain-text"
+
+
+def test_a_failed_analyst_turn_is_left_as_it_was():
+    request = TurnRequest("t", 1, {"messages": []}, None)
+    chat = finish_transcript(request, Job("t", error="boom"), commit=None)
+    assert "mode" not in chat["messages"][-1]

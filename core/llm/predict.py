@@ -21,9 +21,9 @@ Azure client or requires credentials.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence, Type
+from typing import Any, Dict, Mapping, Optional, Sequence, Type, get_origin
 
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, create_model, model_validator
 
 from core.llm.prompt import build_system_prompt, build_user_prompt
 from core.llm.signature import Example, Signature
@@ -116,7 +116,32 @@ def build_response_model(
         )
     for spec in signature.outputs:
         fields[spec.name] = (spec.annotation, Field(description=spec.desc or spec.name))
-    return create_model(f"{signature.__name__}Response", **fields)
+    return create_model(
+        f"{signature.__name__}Response",
+        __validators__={"left_out": model_validator(mode="before")(_fill_left_out)},
+        **fields,
+    )
+
+
+def _fill_left_out(cls: type[BaseModel], answer: Any) -> Any:
+    """Read a left-out field as null, and an empty string or null for a list as no items.
+
+    Models send "" for "no items" often enough that it cost users their answer. Every
+    field stays required in the schema the model sees.
+    """
+    if not isinstance(answer, dict):
+        return answer
+    required = (name for name, field in cls.model_fields.items() if field.is_required())
+    filled = {**dict.fromkeys(required), **answer}
+    return {
+        name: [] if value in (None, "") and _is_list(cls, name) else value
+        for name, value in filled.items()
+    }
+
+
+def _is_list(cls: type[BaseModel], name: str) -> bool:
+    field = cls.model_fields.get(name)
+    return field is not None and get_origin(field.annotation) is list
 
 
 @dataclass(frozen=True)

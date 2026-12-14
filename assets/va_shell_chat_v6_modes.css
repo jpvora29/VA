@@ -96,13 +96,23 @@
   padding-right: var(--chat-edge, 12px);
 }
 
-.chatbot-area .turn-assistant:has(> .chat-plain),
+.ask-icg-pane.is-mode-chat .chatbot-area .turn-assistant,
+.ask-icg-pane.is-mode-chat .chatbot-area .va-work,
 .ask-icg-pane.is-mode-chat .chatbot-area .turn-user,
 .ask-icg-pane.is-mode-chat .chatbot-area .clarify-card.clarify-v2 {
   width: 100%;
   max-width: none;
   margin-left: 0;
   margin-right: 0;
+}
+
+/* The question being sent and its progress card sit where the answer will land. */
+.ask-icg-pane.is-mode-chat .chatbot-area .va-pending {
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: var(--chat-edge, 12px);
+  padding-right: var(--chat-edge, 12px);
 }
 
 .ask-icg-pane.is-mode-chat .chat-column:not(:has(#chat-box .welcome-hero)) .input-area {
@@ -399,6 +409,38 @@
 
 .chat-rank-pill.is-top .chat-rank-pos {
   color: var(--va-blue);
+}
+
+/* One titled table per view: quarter on quarter, month on month ... */
+.chat-table-block + .chat-table-block {
+  margin-top: 22px;
+}
+
+.chat-table-title {
+  margin: 4px 0 8px;
+  color: var(--va-ink-900);
+  font: 650 14px/1.4 var(--va-font);
+}
+
+/* The verdict on a premium-and-survey line: the word, with its colour behind it. */
+.chat-verdict {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: var(--va-radius-pill);
+  background: var(--va-surface-2);
+  color: var(--va-ink-700);
+  font: 600 12.5px/1.3 var(--va-font);
+  white-space: nowrap;
+}
+
+.chat-verdict.is-good {
+  background: color-mix(in srgb, var(--va-good) 12%, transparent);
+  color: var(--va-good);
+}
+
+.chat-verdict.is-weak {
+  background: color-mix(in srgb, var(--va-danger) 12%, transparent);
+  color: var(--va-danger);
 }
 
 /* A figure column's header lines up with its figures. */

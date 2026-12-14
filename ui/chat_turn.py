@@ -36,6 +36,8 @@ def finish_transcript(request: TurnRequest, job: Job,
         message = {"type": "ClarifyCard", "payload": job.interrupt}
     else:
         return commit(chat, job.state)
+    if message["type"] == "AIMessage" and chat.get("mode") == "chat":
+        message["mode"] = "chat"  # drawn as a Chat mode card, at the answer's width
     chat.setdefault("messages", []).append(message)
     return chat
 

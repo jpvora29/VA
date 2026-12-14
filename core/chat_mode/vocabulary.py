@@ -37,6 +37,7 @@ KIND_LABELS: dict[str, str] = {
     "practice": "Practice",
     "section": "Section",
     "attribute": "Attribute",
+    "client": "Client",
 }
 
 #: The kinds that count as "scope" — a question naming none of these, and no
@@ -101,6 +102,12 @@ UNAVAILABLE_MEASURES: dict[str, dict[str, str]] = {
         "retention rate": r"\bretention\b",
         "a forecast": r"\b(?:forecasts?|projections?|predict\w*)\b",
         "a budget or target": r"\bbudgets?\b|\b(?:vs\.?|versus|against|our|the|to) targets?\b",
+    },
+    "survey": {  # run once a year
+        "quarterly or monthly survey figures": (
+            r"\bq\W?o\W?q\b|\bm\W?o\W?m\b|\bttm\b|\b(?:quarterly|monthly)\b"
+            r"|\bquarter (?:on|over) quarter\b|\bmonth (?:on|over) month\b"
+        ),
     },
 }
 

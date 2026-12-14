@@ -373,6 +373,20 @@ def add_client_names(engine):
         ))
 
 
+def add_survey_scores(engine):
+    """A broker survey beside the premium, so "premium vs survey score" can be asked."""
+    from tests.chat_mode.survey_book import add_survey
+
+    scores = {
+        "Property": ((8.0, 7.5), (8.2, 7.6), (8.8, 7.9)),
+        "FINPRO": ((7.0, 7.4), (7.2, 7.3), (7.4, 7.2)),
+        "Casualty": ((7.5, 7.1), (7.6, 7.2), (7.4, 7.2)),
+        "Cyber": ((6.0, 7.0), (5.9, 7.0), (5.2, 7.0)),
+    }
+    with engine.begin() as conn:
+        add_survey(conn, "Canada", scores)
+
+
 def main():
     if not os.environ.get("APP_DB_PATH"):
         raise RuntimeError("Set APP_DB_PATH to a disposable test database")
@@ -381,6 +395,7 @@ def main():
     from ui import callbacks
     workflow = FixtureWorkflow()
     add_client_names(workflow.engine)
+    add_survey_scores(workflow.engine)
     callbacks.langgraph = workflow
     callbacks.chat_deps_factory = offline_chat_deps_factory(workflow.engine)
     app.run(host="127.0.0.1", port=int(os.environ.get("PORT", "8093")), debug=False, threaded=True)

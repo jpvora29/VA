@@ -38,7 +38,17 @@ _FILTER_ICONS = {
 }
 
 #: A cell that is a figure ("$5.6M", "+7%", "12,400", "#2 of 12"): right-aligned.
-_FIGURE = re.compile(r"^(?:[+\-−]?[$€£¥]?[\d.,]+\s?[%KMB]?|#\d+(?: of \d+)?|—)$")
+_FIGURE = re.compile(
+    r"^(?:[+\-−]?[$€£¥]?[\d.,]+\s?[%KMB]?|#\d+(?: of \d+)?|\d+ of \d+|—)$"
+)
+#: A change with no unit ("-0.4" on a survey score); money keeps its own colour.
+_PLAIN_FALL = re.compile(r"^[-−][\d.,]+%?$")
+#: The verdict column's words, and how each reads.
+_VERDICTS = {
+    "Strong": "is-good",
+    "Mixed": "is-mixed",
+    "Needs improvement": "is-weak",
+}
 _RANK = re.compile(r"^#(\d+)(?: of (\d+))?$")
 _MONEY = re.compile(r"^([\-−])?[$€£¥]([\d.,]+)\s?([KMB]?)$", re.IGNORECASE)
 _MONEY_SCALE = {"K": 1e3, "M": 1e6, "B": 1e9}
@@ -181,37 +191,48 @@ def kpi_value(value: str) -> Any:
 
 
 def answer_table(text: str, body: Mapping[str, Any]) -> html.Div:
-    columns = list(body.get("columns") or [])
-    rows = list(body.get("rows") or [])
-    ranked = bool(body.get("ranked"))
-    bars = bar_scale(columns, rows)
+    """The sentences, then the table; or several titled ones ("QoQ and MoM")."""
+    tables = body.get("tables") or []
+    drawn = [titled_table(table) for table in tables] or table_parts(body)
     return html.Div(
-        [
-            dcc.Markdown(text, className="md-block chat-plain-text"),
-            html.Div(
-                html.Table(
-                    [
-                        table_head(columns, rows, ranked, bars),
-                        html.Tbody(
-                            [
-                                table_row(row, columns, index, ranked, bars)
-                                for index, row in enumerate(rows, start=1)
-                            ]
-                        ),
-                    ],
-                    className="chat-table",
-                ),
-                className=f"chat-table-wrap {table_size(columns, rows)}".strip(),
-            ),
-            html.Div(
-                f"{len(rows)} row{'s' if len(rows) != 1 else ''}",
-                className="chat-table-foot",
-            )
-            if len(rows) > 8
-            else None,
-        ],
+        [dcc.Markdown(text, className="md-block chat-plain-text"), *drawn],
         className="chat-plain-body chat-plain-table",
     )
+
+
+def titled_table(table: Mapping[str, Any]) -> html.Div:
+    title = html.H4(table.get("title") or "", className="chat-table-title")
+    return html.Div([title, *table_parts(table)], className="chat-table-block")
+
+
+def table_parts(table: Mapping[str, Any]) -> list[Any]:
+    columns = list(table.get("columns") or [])
+    rows = list(table.get("rows") or [])
+    ranked = bool(table.get("ranked"))
+    bars = bar_scale(columns, rows)
+    return [
+        html.Div(
+            html.Table(
+                [
+                    table_head(columns, rows, ranked, bars),
+                    html.Tbody(
+                        [
+                            table_row(row, columns, index, ranked, bars)
+                            for index, row in enumerate(rows, start=1)
+                        ]
+                    ),
+                ],
+                className="chat-table",
+            ),
+            className=f"chat-table-wrap {table_size(columns, rows)}".strip(),
+        ),
+        html.Div(
+            f"{len(rows)} row{'s' if len(rows) != 1 else ''}",
+            className="chat-table-foot",
+        )
+        if len(rows) > 8
+        else None,
+    ]
 
 
 #: Past these, the table keeps its names in view and scrolls inside its own frame.
@@ -279,12 +300,15 @@ def table_row(
 
 def table_cell(value: str, share: float | None = None) -> html.Td:
     text = value.strip()
+    if text in _VERDICTS:
+        pill = html.Span(text, className=f"chat-verdict {_VERDICTS[text]}")
+        return html.Td(pill, className="chat-td-name chat-td-verdict")
     if not _FIGURE.match(text):
         return html.Td(value, className="chat-td-name")
     if _RANK.match(text):
         return rank_cell(text)
     sign = "is-up" if value.startswith("+") else ""
-    if value.startswith(("-", "−")) and value.rstrip().endswith("%"):
+    if _PLAIN_FALL.match(text):
         sign = "is-down"
     content: Any = value
     cell = f"chat-td-num {sign}".strip()

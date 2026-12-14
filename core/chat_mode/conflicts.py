@@ -17,6 +17,7 @@ from core.chat_mode.contracts import (
     ScopeFilter,
     Understanding,
 )
+from core.chat_mode.period_views import names_dates
 from core.chat_mode.vocabulary import columns_for, kind_label
 
 ValuesLookup = Callable[[str, str], list[str]]
@@ -176,6 +177,8 @@ def ask_which_timeframe(
     understanding: Understanding, scope: ResolvedScope, lookups: Lookups
 ) -> Clarification | None:
     period, phrase = scope.period, understanding.time_phrase
+    if understanding.period_views and not names_dates(phrase):
+        return None  # "quarter on quarter" is how to cut the answer, not a timeframe
     if not phrase or period is None or period.source != "default" or not period.years:
         return None
     latest = period.years[-1]

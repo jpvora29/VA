@@ -294,3 +294,17 @@ def test_with_examples_returns_a_copy_rather_than_mutating_the_shared_predictor(
     assert predictor.examples == ()
     assert len(demoed.examples) == 1
     assert demoed.signature is predictor.signature
+
+
+def test_an_empty_string_for_any_list_output_reads_as_no_items():
+    """Models send "" for "no items"; it failed the whole answer on every signature."""
+    from core.context.semantic import SemanticValueMatch
+    from core.schemas.followup import FollowupSignature
+
+    for signature, name in (
+        (SemanticValueMatch, "selected"),
+        (FollowupSignature, "followups"),
+    ):
+        model = build_response_model(signature)
+        assert getattr(model(**{name: ""}), name) == []
+        assert getattr(model(**{name: ["a"]}), name) == ["a"]

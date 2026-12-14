@@ -37,6 +37,7 @@ EntityKind = Literal[
     "practice",
     "section",
     "attribute",
+    "client",
 ]
 
 
@@ -66,6 +67,10 @@ class Understanding:
     mentions_peers: bool = False
     mentions_own_carrier: bool = False
     sub_questions: tuple[str, ...] = ()
+    #: Asks for premium and survey figures together (``both_datasets``).
+    compares_survey: bool = False
+    #: The period tables asked for ("qoq", "mom", "ttm", "ytd"); set by ``builder``.
+    period_views: tuple[str, ...] = ()
     clarify_question: str = ""
     clarify_options: tuple[str, ...] = ()
     preference_slot: str = ""
@@ -118,6 +123,8 @@ class ResolvedPeriod:
     grain: str = ""
     first: int = 0
     last: int = 0
+    #: "The last 8 quarters" starts mid-year: the first month shown, as "2023-04".
+    since: str = ""
     label: str = ""
     source: ValueSource = "asked"
     note: str = ""
@@ -220,6 +227,15 @@ class KpiFigure:
 
 
 @dataclass(frozen=True)
+class AnswerTable:
+    """One titled table, for an answer that needs more than one."""
+
+    title: str
+    columns: tuple[str, ...] = ()
+    rows: tuple[dict[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class AnswerBody:
     """The deterministic part of an answer: a KPI, a table, or nothing."""
 
@@ -231,6 +247,17 @@ class AnswerBody:
     rows: tuple[dict[str, str], ...] = ()
     #: The table is a top-N list, so the UI numbers its rows.
     ranked: bool = False
+    #: Several titled tables ("QoQ and MoM"), shown instead of ``columns``/``rows``.
+    tables: tuple[AnswerTable, ...] = ()
+
+
+@dataclass(frozen=True)
+class DirectAnswer:
+    """An answer from fixed calculations, with no planner or writer model involved."""
+
+    text: str
+    body: AnswerBody
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -278,6 +305,7 @@ class AskedShape:
     mentions_peers: bool = False
     steps: tuple[PlanStep, ...] = ()
     two_rounds: bool = False
+    compares_survey: bool = False
 
 
 @dataclass(frozen=True)

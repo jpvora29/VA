@@ -56,6 +56,7 @@ def understanding_from_dict(data: dict[str, Any] | None) -> Understanding | None
             **data,
             "entities": tuple(EntityMention(**e) for e in data.get("entities") or ()),
             "sub_questions": tuple(data.get("sub_questions") or ()),
+            "period_views": tuple(data.get("period_views") or ()),
             "clarify_options": tuple(data.get("clarify_options") or ()),
         }
     )

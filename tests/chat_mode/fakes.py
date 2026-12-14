@@ -30,6 +30,7 @@ def understanding(**fields: Any) -> dict[str, Any]:
         "mentions_own_carrier": False,
         "mentions_peers": False,
         "wants_list": False,
+        "compares_survey": False,
         "sub_questions": [],
         "clarify_question": "",
         "clarify_options": [],
@@ -100,12 +101,15 @@ def fixture_values(engine: Any):
     """Stored values straight from the fixture warehouse."""
     from sqlalchemy import text
 
+    tables = {"gpr": "GPR", "survey": "Carriers"}
+
     def values(flow: str, column: str) -> list[str]:
         try:
             with engine.connect() as conn:
                 rows = conn.execute(
                     text(
-                        f'SELECT DISTINCT "{column}" FROM GPR WHERE "{column}" IS NOT NULL'
+                        f'SELECT DISTINCT "{column}" FROM {tables[flow]} '
+                        f'WHERE "{column}" IS NOT NULL'
                     )
                 )
                 return sorted(str(r[0]) for r in rows)

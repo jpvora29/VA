@@ -58,6 +58,8 @@ class PeriodAsk:
     to_date: bool = False
     first_month: int = 0
     last_month: int = 0
+    #: "The past 3 years": counted back from the latest year in the data.
+    trailing: bool = False
 
     @property
     def monthly(self) -> bool:
@@ -150,12 +152,34 @@ def _half_year(text: str, day: date) -> PeriodAsk | None:
     return PeriodAsk((year,), 3 if second else 1, 4 if second else 2)
 
 
+_COUNT_WORDS: dict[str, int] = {
+    "couple of": 2,
+    "few": 3,
+    **{
+        word: number
+        for number, word in enumerate(
+            "two three four five six seven eight nine ten eleven twelve".split(), 2
+        )
+    },
+}
+_LAST_N_YEARS = re.compile(
+    rf"\b(?:last|past|previous)\s+(\d{{1,2}}|{'|'.join(_COUNT_WORDS)})\s+"
+    r"(?:calendar\s+|full\s+)?(?:years?|yrs?)\b"
+)
+
+
+def count_of(text: str) -> int:
+    """ "3", "three" and "couple of" as numbers."""
+    word = text.strip().lower()
+    return max(1, int(word) if word.isdigit() else _COUNT_WORDS.get(word, 1))
+
+
 def _last_n_years(text: str, day: date) -> PeriodAsk | None:
-    match = re.search(r"\b(?:last|past)\s+(\d{1,2})\s+years?\b", text)
+    match = _LAST_N_YEARS.search(text)
     if not match:
         return None
-    count = max(1, min(int(match.group(1)), 10))
-    return PeriodAsk(tuple(range(day.year - count + 1, day.year + 1)))
+    count = min(count_of(match.group(1)), 10)
+    return PeriodAsk(tuple(range(day.year - count + 1, day.year + 1)), trailing=True)
 
 
 def _this_year(text: str, day: date) -> PeriodAsk | None:
@@ -272,6 +296,8 @@ def default_period(coverage: DataCoverage | None, unread: str = "") -> ResolvedP
 def fit_to_coverage(ask: PeriodAsk, coverage: DataCoverage) -> tuple[PeriodAsk, str]:
     """Move an ask that runs past the data back to what the data holds, and say why."""
     latest = coverage.latest_year
+    if ask.trailing and ask.years[-1] > latest:
+        ask = _back_from_the_data(ask, latest)
     kept = tuple(y for y in ask.years if y <= latest)
     asked_text = describe_ask(ask)
     reached = coverage_label(coverage)
@@ -295,6 +321,11 @@ def fit_to_coverage(ask: PeriodAsk, coverage: DataCoverage) -> tuple[PeriodAsk, 
     if ask.quarterly and kept[-1] == latest:
         return _fit_quarters(ask, coverage, asked_text, reached)
     return ask, ""
+
+
+def _back_from_the_data(ask: PeriodAsk, latest: int) -> PeriodAsk:
+    """The past 2 years, asked in 2026 of data to 2025, are 2024 and 2025."""
+    return replace(ask, years=tuple(range(latest - len(ask.years) + 1, latest + 1)))
 
 
 def _fit_months(

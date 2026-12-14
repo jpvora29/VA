@@ -43,6 +43,8 @@ def question_of(messages: Sequence[Any]) -> str:
 def read_question(question: str) -> dict[str, Any]:
     """A keyword reading of the question, shaped like the Understand model's answer."""
     q = question.lower()
+    if "failure" in q:
+        raise RuntimeError("Intentional fixture failure")
     if re.search(r"\b(hi|hello|hey)\b", q) and len(q) < 20:
         return understanding(kind="greeting")
     if q.startswith("remember"):
